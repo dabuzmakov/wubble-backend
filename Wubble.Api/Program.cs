@@ -17,8 +17,9 @@ using System.Reflection;
 using Wubble.Api.Monitoring;
 
 var builder = WebApplication.CreateBuilder(args);
-var port = Environment.GetEnvironmentVariable("PORT") ?? "10000";
-builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+var port = Environment.GetEnvironmentVariable("PORT");
+if (!builder.Environment.IsDevelopment() || !string.IsNullOrWhiteSpace(port))
+    builder.WebHost.UseUrls($"http://0.0.0.0:{port ?? "10000"}");
 // ---------- Настройки ----------
 // Валидация ключа — ValidateOnStart, а не чтение конфигурации прямо здесь:
 // генерация openapi.json при сборке (и в CI) поднимает приложение без секретов,
