@@ -32,7 +32,7 @@ public sealed class CheckRequest : IValidatableObject
 
 public sealed record Page<T>(IReadOnlyList<T> Items, int PageNumber, int PageSize, int TotalCount);
 public sealed record MonitorResponse(Guid Id, string Name, string? Description, bool EmailNotificationsEnabled,
-    DateTimeOffset CreatedAt, string Status, int TotalChecks, int Up, int Down, int Error, int Unknown, int Paused);
+    DateTimeOffset CreatedAt, string Status, int TotalChecks, int Up, int Down, int Error, int Unknown, int Paused, string Role);
 public sealed record CheckResponse(Guid Id, Guid MonitorId, string Name, string Url, string Method,
     int IntervalSeconds, int TimeoutSeconds, int ExpectedStatusCode, string? BodyContains,
     int FailureThreshold, int RecoveryThreshold, bool IsEnabled, string Status,
@@ -56,7 +56,7 @@ internal static class MonitoringMapping
     public static IncidentResponse ToResponse(this Incident i, DateTimeOffset now) => new(i.Id, i.CheckId,
         i.OpenedAt, i.ClosedAt, Math.Max(0, ((i.ClosedAt ?? now) - i.OpenedAt).TotalSeconds), i.Reason,
         i.OpenedByResultId, i.ClosedByResultId);
-    public static MonitorResponse ToResponse(this Monitor m)
+    public static MonitorResponse ToResponse(this Monitor m, string role = MonitorRoles.Owner)
     {
         var active = m.Checks.Where(c => c.IsEnabled).ToArray();
         var up = active.Count(c => c.LastOutcome == CheckOutcome.Up);
@@ -66,6 +66,6 @@ internal static class MonitoringMapping
         var status = m.Checks.Count == 0 ? "Unknown" : active.Length == 0 ? "Paused"
             : down > 0 ? "Down" : error > 0 ? "Error" : unknown > 0 ? "Unknown" : "Up";
         return new(m.Id, m.Name, m.Description, m.EmailNotificationsEnabled, m.CreatedAt,
-            status, m.Checks.Count, up, down, error, unknown, m.Checks.Count - active.Length);
+            status, m.Checks.Count, up, down, error, unknown, m.Checks.Count - active.Length, role);
     }
 }

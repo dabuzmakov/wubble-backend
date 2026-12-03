@@ -8,7 +8,7 @@ public sealed record RunResult(CheckResult? Result = null, string? Error = null)
 public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCapacity capacity,
     TimeProvider time, IHostApplicationLifetime lifetime, ILogger<CheckRunner> logger)
 {
-    public async Task<RunResult> RunAsync(Guid monitorId, Guid checkId, Guid? ownerId, RunTrigger trigger, CancellationToken ct)
+    public async Task<RunResult> RunAsync(Guid monitorId, Guid checkId, Guid? actorId, RunTrigger trigger, CancellationToken ct)
     {
         if (!await capacity.Semaphore.WaitAsync(0, ct)) return new(Error: "capacity_reached");
         try
@@ -18,7 +18,14 @@ public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCap
             await using (var tx = await db.Database.BeginTransactionAsync(ct))
             {
                 var monitor = await db.LockMonitorAsync(monitorId, ct);
-                if (monitor is null || (ownerId != null && monitor.OwnerId != ownerId)) return new(Error: "not_found");
+                if (monitor is null) return new(Error: "not_found");
+                if (trigger == RunTrigger.Manual)
+                {
+                    if (actorId is null) return new(Error: "not_found");
+                    var role = await db.RoleAsync(monitor, actorId.Value, ct);
+                    if (role is null) return new(Error: "not_found");
+                    if (role == MonitorRoles.Viewer) return new(Error: "forbidden");
+                }
                 check = (await db.Checks.SingleOrDefaultAsync(c => c.Id == checkId && c.MonitorId == monitorId, ct))!;
                 if (check is null) return new(Error: "not_found");
                 var now = time.GetUtcNow();

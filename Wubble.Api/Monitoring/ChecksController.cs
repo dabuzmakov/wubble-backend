@@ -16,11 +16,12 @@ public sealed class CheckStateRequest
 [ApiController, Authorize, Route("api/monitors/{monitorId:guid}/checks")]
 public sealed class ChecksController(AppDbContext db, CheckRunner runner, TimeProvider time) : ControllerBase
 {
-    private Guid OwnerId => Guid.Parse(User.FindFirst(AuthClaims.UserId)!.Value);
-    private Task<bool> OwnsAsync(Guid monitorId, CancellationToken ct) =>
-        db.Monitors.AnyAsync(m => m.Id == monitorId && m.OwnerId == OwnerId, ct);
+    private Guid ActorId => Guid.Parse(User.FindFirst(AuthClaims.UserId)!.Value);
+    private IQueryable<Check> VisibleChecks => db.VisibleTo(ActorId).SelectMany(m => m.Checks);
+    private Task<bool> CanViewAsync(Guid monitorId, CancellationToken ct) =>
+        db.VisibleTo(ActorId).AnyAsync(m => m.Id == monitorId, ct);
     private Task<bool> HasCheckAsync(Guid monitorId, Guid id, CancellationToken ct) =>
-        db.Checks.AnyAsync(c => c.Id == id && c.MonitorId == monitorId && c.Monitor.OwnerId == OwnerId, ct);
+        VisibleChecks.AnyAsync(c => c.Id == id && c.MonitorId == monitorId, ct);
     private ObjectResult ConflictRunning() => Problem(statusCode: 409, title: "Check is running. Try again after it completes.",
         extensions: new Dictionary<string, object?> { ["code"] = "already_running" });
 
@@ -28,7 +29,7 @@ public sealed class ChecksController(AppDbContext db, CheckRunner runner, TimePr
     public async Task<ActionResult<Page<CheckResponse>>> List(Guid monitorId,
         [Range(1, 100000)] int page = 1, [Range(1, 100)] int pageSize = 20, CancellationToken ct = default)
     {
-        if (!await OwnsAsync(monitorId, ct)) return NotFound();
+        if (!await CanViewAsync(monitorId, ct)) return NotFound();
         var query = db.Checks.AsNoTracking().Where(c => c.MonitorId == monitorId);
         var total = await query.CountAsync(ct);
         var items = await query.OrderBy(c => c.CreatedAt).ThenBy(c => c.Id)
@@ -39,8 +40,8 @@ public sealed class ChecksController(AppDbContext db, CheckRunner runner, TimePr
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<CheckResponse>> Get(Guid monitorId, Guid id, CancellationToken ct)
     {
-        var check = await db.Checks.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id
-            && c.MonitorId == monitorId && c.Monitor.OwnerId == OwnerId, ct);
+        var check = await VisibleChecks.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id
+            && c.MonitorId == monitorId, ct);
         return check is null ? NotFound() : check.ToResponse(time.GetUtcNow());
     }
 
@@ -50,7 +51,9 @@ public sealed class ChecksController(AppDbContext db, CheckRunner runner, TimePr
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var monitor = await db.LockMonitorAsync(monitorId, ct);
-        if (monitor is null || monitor.OwnerId != OwnerId) return NotFound();
+        var role = await db.RoleAsync(monitor, ActorId, ct);
+        if (role is null) return NotFound();
+        if (role == MonitorRoles.Viewer) return Forbid();
         if (await db.Checks.CountAsync(c => c.MonitorId == monitorId, ct) >= 100)
             return Problem(statusCode: 409, title: "A monitor can contain at most 100 checks.",
                 extensions: new Dictionary<string, object?> { ["code"] = "check_limit" });
@@ -67,7 +70,9 @@ public sealed class ChecksController(AppDbContext db, CheckRunner runner, TimePr
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var monitor = await db.LockMonitorAsync(monitorId, ct);
-        if (monitor is null || monitor.OwnerId != OwnerId) return NotFound();
+        var role = await db.RoleAsync(monitor, ActorId, ct);
+        if (role is null) return NotFound();
+        if (role == MonitorRoles.Viewer) return Forbid();
         var check = await db.Checks.SingleOrDefaultAsync(c => c.Id == id && c.MonitorId == monitorId, ct);
         if (check is null) return NotFound();
         if (IsRunning(check)) return ConflictRunning();
@@ -82,7 +87,9 @@ public sealed class ChecksController(AppDbContext db, CheckRunner runner, TimePr
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var monitor = await db.LockMonitorAsync(monitorId, ct);
-        if (monitor is null || monitor.OwnerId != OwnerId) return NotFound();
+        var role = await db.RoleAsync(monitor, ActorId, ct);
+        if (role is null) return NotFound();
+        if (role == MonitorRoles.Viewer) return Forbid();
         var check = await db.Checks.SingleOrDefaultAsync(c => c.Id == id && c.MonitorId == monitorId, ct);
         if (check is null) return NotFound();
         if (IsRunning(check)) return ConflictRunning();
@@ -100,7 +107,9 @@ public sealed class ChecksController(AppDbContext db, CheckRunner runner, TimePr
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var monitor = await db.LockMonitorAsync(monitorId, ct);
-        if (monitor is null || monitor.OwnerId != OwnerId) return NotFound();
+        var role = await db.RoleAsync(monitor, ActorId, ct);
+        if (role is null) return NotFound();
+        if (role == MonitorRoles.Viewer) return Forbid();
         var check = await db.Checks.SingleOrDefaultAsync(c => c.Id == id && c.MonitorId == monitorId, ct);
         if (check is null) return NotFound();
         if (IsRunning(check)) return ConflictRunning();
@@ -116,8 +125,9 @@ public sealed class ChecksController(AppDbContext db, CheckRunner runner, TimePr
     public async Task<ActionResult<ResultResponse>> Run(Guid monitorId, Guid id, CancellationToken ct)
     {
         if (!await HasCheckAsync(monitorId, id, ct)) return NotFound();
-        var result = await runner.RunAsync(monitorId, id, OwnerId, RunTrigger.Manual, ct);
+        var result = await runner.RunAsync(monitorId, id, ActorId, RunTrigger.Manual, ct);
         if (result.Result is { } value) return value.ToResponse();
+        if (result.Error == "forbidden") return Forbid();
         if (result.Error == "not_found") return NotFound();
         return Problem(statusCode: result.Error is "capacity_reached" or "server_stopping" ? 503 : 409,
             title: "Check could not be started or completed. Try again later.",
@@ -145,8 +155,8 @@ public sealed class ChecksController(AppDbContext db, CheckRunner runner, TimePr
     [HttpGet("{id:guid}/results/{resultId:guid}")]
     public async Task<ActionResult<ResultResponse>> Result(Guid monitorId, Guid id, Guid resultId, CancellationToken ct)
     {
-        var result = await db.CheckResults.AsNoTracking().SingleOrDefaultAsync(r => r.Id == resultId && r.CheckId == id
-            && r.Check.MonitorId == monitorId && r.Check.Monitor.OwnerId == OwnerId, ct);
+        if (!await HasCheckAsync(monitorId, id, ct)) return NotFound();
+        var result = await db.CheckResults.AsNoTracking().SingleOrDefaultAsync(r => r.Id == resultId && r.CheckId == id, ct);
         return result is null ? NotFound() : result.ToResponse();
     }
 

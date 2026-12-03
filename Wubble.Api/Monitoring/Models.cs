@@ -15,6 +15,24 @@ public sealed class Monitor
     public bool EmailNotificationsEnabled { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public List<Check> Checks { get; set; } = [];
+    public List<MonitorMember> Members { get; set; } = [];
+}
+
+public sealed class MonitorMember
+{
+    public Guid MonitorId { get; set; }
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public string Role { get; set; } = MonitorRoles.Viewer;
+}
+
+public sealed class MonitorInvitation
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid MonitorId { get; set; }
+    public string TokenHash { get; set; } = "";
+    public string Role { get; set; } = MonitorRoles.Viewer;
+    public DateTimeOffset ExpiresAt { get; set; }
 }
 
 public sealed class Check

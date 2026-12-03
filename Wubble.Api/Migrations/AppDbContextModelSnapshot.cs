@@ -380,6 +380,52 @@ namespace Wubble.Api.Migrations
                     b.ToTable("Monitors", (string)null);
                 });
 
+            modelBuilder.Entity("Wubble.Api.Monitoring.MonitorInvitation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("MonitorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MonitorId");
+
+                    b.ToTable("MonitorInvitations");
+                });
+
+            modelBuilder.Entity("Wubble.Api.Monitoring.MonitorMember", b =>
+                {
+                    b.Property<Guid>("MonitorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("MonitorId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("MonitorMembers");
+                });
+
             modelBuilder.Entity("Wubble.Api.Users.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -395,6 +441,10 @@ namespace Wubble.Api.Migrations
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DisplayName")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
 
                     b.Property<string>("Email")
                         .HasMaxLength(256)
@@ -450,6 +500,20 @@ namespace Wubble.Api.Migrations
                         .HasDatabaseName("UserNameIndex");
 
                     b.ToTable("AspNetUsers", (string)null);
+                });
+
+            modelBuilder.Entity("Wubble.Api.Users.UserAvatar", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("UserAvatars");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserClaim<System.Guid>", b =>
@@ -545,9 +609,46 @@ namespace Wubble.Api.Migrations
                     b.Navigation("Owner");
                 });
 
+            modelBuilder.Entity("Wubble.Api.Monitoring.MonitorInvitation", b =>
+                {
+                    b.HasOne("Wubble.Api.Monitoring.Monitor", null)
+                        .WithMany()
+                        .HasForeignKey("MonitorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Wubble.Api.Monitoring.MonitorMember", b =>
+                {
+                    b.HasOne("Wubble.Api.Monitoring.Monitor", null)
+                        .WithMany("Members")
+                        .HasForeignKey("MonitorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Wubble.Api.Users.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Wubble.Api.Users.UserAvatar", b =>
+                {
+                    b.HasOne("Wubble.Api.Users.User", null)
+                        .WithOne()
+                        .HasForeignKey("Wubble.Api.Users.UserAvatar", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Wubble.Api.Monitoring.Monitor", b =>
                 {
                     b.Navigation("Checks");
+
+                    b.Navigation("Members");
                 });
 #pragma warning restore 612, 618
         }

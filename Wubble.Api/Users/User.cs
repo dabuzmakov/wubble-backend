@@ -8,6 +8,9 @@ namespace Wubble.Api.Users;
 /// </summary>
 public class User : IdentityUser<Guid>
 {
+    [System.ComponentModel.DataAnnotations.MaxLength(80)]
+    public string? DisplayName { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 
     /// <summary>Когда последний раз отправляли письмо подтверждения (для кулдауна resend).</summary>

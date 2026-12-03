@@ -24,10 +24,18 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<IncidentNotification> IncidentNotifications => Set<IncidentNotification>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
+    public DbSet<UserAvatar> UserAvatars => Set<UserAvatar>();
+    public DbSet<MonitorMember> MonitorMembers => Set<MonitorMember>();
+    public DbSet<MonitorInvitation> MonitorInvitations => Set<MonitorInvitation>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<UserAvatar>().HasKey(a => a.UserId);
+        builder.Entity<MonitorMember>().HasKey(m => new { m.MonitorId, m.UserId });
+        builder.Entity<MonitorMember>().HasOne<Wubble.Api.Monitoring.Monitor>().WithMany(m => m.Members).HasForeignKey(m => m.MonitorId);
+        builder.Entity<MonitorInvitation>().HasOne<Wubble.Api.Monitoring.Monitor>().WithMany().HasForeignKey(i => i.MonitorId);
+        builder.Entity<UserAvatar>().HasOne<User>().WithOne().HasForeignKey<UserAvatar>(a => a.UserId);
         builder.Entity<User>().HasIndex(u => u.NormalizedEmail).HasDatabaseName("EmailIndex").IsUnique();
         builder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
     }

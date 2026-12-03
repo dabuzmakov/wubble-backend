@@ -49,8 +49,10 @@ public sealed class ResendVerificationRequest
 
 public sealed record UserResponse(Guid Id, string Email, string Username, bool EmailConfirmed)
 {
+    public string DisplayName { get; init; } = Username;
+
     public static UserResponse From(User user) =>
-        new(user.Id, user.Email!, user.UserName!, user.EmailConfirmed);
+        new(user.Id, user.Email!, user.UserName!, user.EmailConfirmed) { DisplayName = user.DisplayName ?? user.UserName! };
 }
 
 /// <summary>Внутренний результат выдачи токенов; наружу уходит только через cookie.</summary>

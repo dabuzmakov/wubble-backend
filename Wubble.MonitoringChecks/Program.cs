@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -97,8 +98,54 @@ async Task WithDb(Func<AppDbContext, Task> action)
 try
 {
     Assert((await client.GetAsync("/api/monitors")).StatusCode == HttpStatusCode.Unauthorized, "Anonymous monitoring access rejected");
-    await SeedUser(client);
+    var suffix = Guid.NewGuid().ToString("N");
+    var email = suffix + "@example.test";
+    var password = "test-password-123";
+    var registered = await Read<UserResponse>(await client.PostAsJsonAsync("/api/auth/register",
+        new { email, username = "profile_" + suffix[..12], password }), HttpStatusCode.Created);
+    userIds.Add(registered.Id);
+    string MailParameter(string key)
+    {
+        var link = app.Mail.Sent.Single().TextBody.Split('\n').Select(l => l.Trim()).Single(l => l.StartsWith("http"));
+        return QueryHelpers.ParseQuery(new Uri(link).Query)[key].ToString();
+    }
+    Assert((await client.PostAsJsonAsync("/api/auth/verify-email", new { userId = registered.Id, token = MailParameter("token") }))
+        .StatusCode == HttpStatusCode.NoContent, "Registration verified by email");
+    app.Mail.Sent.Clear();
+    var login = await client.PostAsJsonAsync("/api/auth/login", new { email, password });
+    Assert(login.StatusCode == HttpStatusCode.NoContent, "Confirmed user can log in");
+    var cookie = login.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith(AuthCookies.AccessTokenName + "="));
+    client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", cookie.Split(';')[0].Split('=', 2)[1]);
     await SeedUser(outsider);
+    const string me = "/api/auth/me";
+    var profile = await Read<UserResponse>(await client.PatchAsJsonAsync(me, new { displayName = "Егор" }));
+    Assert(profile.DisplayName == "Егор" && profile.Username == registered.Username, "Display name saved separately from username");
+    var newEmail = "new-" + email;
+    Assert((await client.PostAsJsonAsync(me + "/email", new { email = newEmail })).StatusCode == HttpStatusCode.Accepted,
+        "Address change sends confirmation");
+    var change = new { email = newEmail, token = MailParameter("token") };
+    Assert(app.Mail.Sent.Single().To == newEmail && (await Read<UserResponse>(await client.GetAsync(me))).Email == email,
+        "Original email remains active until confirmation");
+    Assert((await outsider.PostAsJsonAsync(me + "/email/confirm", change)).StatusCode == HttpStatusCode.BadRequest,
+        "Confirmation is bound to the profile");
+    Assert((await client.PostAsJsonAsync(me + "/email/confirm", change)).StatusCode == HttpStatusCode.NoContent &&
+        (await Read<UserResponse>(await client.GetAsync(me))).Email == newEmail, "Confirmation changes address");
+    Assert((await client.PostAsJsonAsync(me + "/email/confirm", change)).StatusCode == HttpStatusCode.BadRequest,
+        "Used change token rejected");
+    app.Mail.Sent.Clear();
+    async Task<HttpStatusCode> Upload(byte[] bytes)
+    {
+        using var form = new MultipartFormDataContent();
+        form.Add(new ByteArrayContent(bytes), "file", "avatar.png");
+        return (await client.PutAsync(me + "/avatar", form)).StatusCode;
+    }
+    Assert(await Upload("fake"u8.ToArray()) == HttpStatusCode.BadRequest, "Disguised avatar rejected");
+    Assert(await Upload(new byte[2 * 1024 * 1024 + 1]) == HttpStatusCode.RequestEntityTooLarge, "Oversized avatar rejected");
+    Assert(await Upload(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAALSURBVBhXY2AAAgAABQABqtXIUQAAAABJRU5ErkJggg=="))
+        == HttpStatusCode.NoContent, "PNG avatar accepted");
+    var avatar = await client.GetAsync(me + "/avatar");
+    Assert(avatar.IsSuccessStatusCode && avatar.Content.Headers.ContentType?.MediaType == "image/png"
+        && (await outsider.GetAsync(me + "/avatar")).StatusCode == HttpStatusCode.NotFound, "Avatar served only to owner");
     var monitor = await Read<MonitorResponse>(await client.PostAsJsonAsync("/api/monitors", new MonitorRequest { Name = "Shop", EmailNotificationsEnabled = true }), HttpStatusCode.Created);
     Assert(monitor.Status == "Unknown", "Empty monitor has unknown state");
     var root = $"/api/monitors/{monitor.Id}";
@@ -194,6 +241,56 @@ try
     var summary = await Read<MonitorResponse>(await client.GetAsync(root));
     Assert(summary.Status == "Up" && summary.Up == 1, "Monitor summary reflects check outcome");
     Assert((await outsider.DeleteAsync(root)).StatusCode == HttpStatusCode.NotFound, "Foreign delete rejected");
+    var invitations = root + "/invitations";
+    var members = root + "/members";
+    var participant = await Read<UserResponse>(await outsider.GetAsync(me));
+    var memberUrl = members + "/" + participant.Id;
+    Assert((await client.PostAsJsonAsync(invitations, new { role = "Owner" })).StatusCode == HttpStatusCode.BadRequest,
+        "Invitation cannot grant ownership");
+    var invite = await Read<InvitationResponse>(await client.PostAsJsonAsync(invitations, new { role = "Viewer" }));
+    var acceptance = new { invite.Token };
+    Assert((await outsider.PostAsJsonAsync(invitations + "/accept", acceptance)).StatusCode == HttpStatusCode.NoContent,
+        "Viewer accepts invitation");
+    Assert((await outsider.PostAsJsonAsync(invitations + "/accept", acceptance)).StatusCode == HttpStatusCode.NotFound,
+        "Invitation can be used once");
+    Assert((await Read<Page<MonitorResponse>>(await outsider.GetAsync("/api/monitors"))).Items.Single().Role == "Viewer"
+        && (await Read<MonitorResponse>(await outsider.GetAsync(root))).Role == "Viewer", "Shared monitor exposes caller role");
+    foreach (var route in new[] { checks, endpoint, endpoint + "/results", endpoint + "/results/" + first.Id,
+        endpoint + "/statistics", endpoint + "/incidents", root + "/incidents", members })
+        Assert((await outsider.GetAsync(route)).IsSuccessStatusCode, "Viewer can read " + route);
+    Assert((await outsider.PostAsync(endpoint + "/run", null)).StatusCode == HttpStatusCode.Forbidden
+        && (await outsider.DeleteAsync(endpoint)).StatusCode == HttpStatusCode.Forbidden, "Viewer cannot run or delete checks");
+    Assert((await outsider.PatchAsJsonAsync(memberUrl, new { role = "Editor" })).StatusCode == HttpStatusCode.Forbidden,
+        "Viewer cannot promote self");
+    Assert((await client.PatchAsJsonAsync(memberUrl, new { role = "Editor" })).StatusCode == HttpStatusCode.NoContent,
+        "Owner promotes viewer");
+    Assert((await outsider.PostAsync(endpoint + "/run", null)).IsSuccessStatusCode
+        && (await outsider.PutAsJsonAsync(root, new MonitorRequest { Name = "Updated" })).IsSuccessStatusCode,
+        "Editor can run checks and update monitor settings");
+    Assert((await outsider.DeleteAsync(root)).StatusCode == HttpStatusCode.Forbidden
+        && (await outsider.PostAsJsonAsync(invitations, new { role = "Editor" })).StatusCode == HttpStatusCode.Forbidden,
+        "Editor cannot delete monitor or invite members");
+    Assert((await client.DeleteAsync(members + "/" + registered.Id)).StatusCode == HttpStatusCode.Conflict,
+        "Sole owner cannot leave");
+    Assert((await client.DeleteAsync(memberUrl)).StatusCode == HttpStatusCode.NoContent
+        && (await outsider.GetAsync(endpoint + "/results")).StatusCode == HttpStatusCode.NotFound,
+        "Removal immediately revokes history access");
+    invite = await Read<InvitationResponse>(await client.PostAsJsonAsync(invitations, new { role = "Editor" }));
+    Assert((await client.DeleteAsync(invitations + "/" + invite.Id)).StatusCode == HttpStatusCode.NoContent
+        && (await outsider.PostAsJsonAsync(invitations + "/accept", new { invite.Token })).StatusCode == HttpStatusCode.NotFound,
+        "Revoked invitation cannot be used");
+    invite = await Read<InvitationResponse>(await client.PostAsJsonAsync(invitations, new { role = "Editor" }));
+    await WithDb(async db => await db.MonitorInvitations.Where(i => i.Id == invite.Id)
+        .ExecuteUpdateAsync(set => set.SetProperty(i => i.ExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1))));
+    Assert((await outsider.PostAsJsonAsync(invitations + "/accept", new { invite.Token })).StatusCode == HttpStatusCode.NotFound,
+        "Expired invitation cannot be used");
+    invite = await Read<InvitationResponse>(await client.PostAsJsonAsync(invitations, new { role = "Editor" }));
+    Assert((await outsider.PostAsJsonAsync(invitations + "/accept", new { invite.Token })).StatusCode == HttpStatusCode.NoContent
+        && (await client.PatchAsJsonAsync(memberUrl, new { role = "Viewer" })).StatusCode == HttpStatusCode.NoContent
+        && (await outsider.PostAsync(endpoint + "/run", null)).StatusCode == HttpStatusCode.Forbidden,
+        "Downgrade applies to an existing session");
+    Assert((await outsider.DeleteAsync(memberUrl)).StatusCode == HttpStatusCode.NoContent
+        && (await outsider.GetAsync(root)).StatusCode == HttpStatusCode.NotFound, "Participant can leave the monitor");
     Assert((await client.DeleteAsync(root)).StatusCode == HttpStatusCode.NoContent, "Owner can delete idle monitor");
     await WithDb(async db => Assert(!await db.CheckResults.AnyAsync(r => r.CheckId == check.Id)
         && !await db.Incidents.AnyAsync(i => i.CheckId == check.Id)

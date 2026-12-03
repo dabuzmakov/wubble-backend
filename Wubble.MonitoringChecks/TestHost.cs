@@ -20,6 +20,7 @@ internal sealed class ApiFactory(string connection) : WebApplicationFactory<Wubb
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ConnectionStrings:Default"] = connection,
+            ["Auth:FrontendBaseUrl"] = "https://frontend.example.test",
             ["Jwt:SigningKey"] = "wubble-integration-tests-only-64-byte-key-01234567890123456789012345",
             ["Recaptcha:SecretKey"] = "wubble-integration-tests-only",
             ["Monitoring:SchedulerEnabled"] = "false",

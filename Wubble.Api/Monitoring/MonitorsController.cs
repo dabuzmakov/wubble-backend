@@ -10,32 +10,35 @@ namespace Wubble.Api.Monitoring;
 [ApiController, Authorize, Route("api/monitors")]
 public sealed class MonitorsController(AppDbContext db, TimeProvider time) : ControllerBase
 {
-    private Guid OwnerId => Guid.Parse(User.FindFirst(AuthClaims.UserId)!.Value);
+    private Guid ActorId => Guid.Parse(User.FindFirst(AuthClaims.UserId)!.Value);
+    private IQueryable<Monitor> AccessibleMonitors => db.VisibleTo(ActorId).AsNoTracking()
+        .Include(m => m.Members.Where(p => p.UserId == ActorId)).Include(m => m.Checks).AsSingleQuery();
+
+    private MonitorResponse Summary(Monitor monitor) =>
+        monitor.ToResponse(monitor.OwnerId == ActorId ? MonitorRoles.Owner : monitor.Members.Single().Role);
 
     [HttpGet]
     public async Task<ActionResult<Page<MonitorResponse>>> List(
         [Range(1, 100000)] int page = 1, [Range(1, 100)] int pageSize = 20, CancellationToken ct = default)
     {
-        var query = db.Monitors.AsNoTracking().Where(m => m.OwnerId == OwnerId);
-        var total = await query.CountAsync(ct);
-        var items = await query.Include(m => m.Checks).OrderByDescending(m => m.CreatedAt).ThenBy(m => m.Id)
+        var total = await db.VisibleTo(ActorId).CountAsync(ct);
+        var items = await AccessibleMonitors.OrderByDescending(m => m.CreatedAt).ThenBy(m => m.Id)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        return new Page<MonitorResponse>(items.Select(m => m.ToResponse()).ToArray(), page, pageSize, total);
+        return new Page<MonitorResponse>(items.Select(Summary).ToArray(), page, pageSize, total);
     }
 
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<MonitorResponse>> Get(Guid id, CancellationToken ct)
     {
-        var monitor = await db.Monitors.AsNoTracking().Include(m => m.Checks)
-            .SingleOrDefaultAsync(m => m.Id == id && m.OwnerId == OwnerId, ct);
-        return monitor is null ? NotFound() : monitor.ToResponse();
+        var monitor = await AccessibleMonitors.SingleOrDefaultAsync(m => m.Id == id, ct);
+        return monitor is null ? NotFound() : Summary(monitor);
     }
 
     [HttpPost]
     [ProducesResponseType<MonitorResponse>(StatusCodes.Status201Created)]
     public async Task<ActionResult<MonitorResponse>> Create(MonitorRequest request, CancellationToken ct)
     {
-        var monitor = new Monitor { OwnerId = OwnerId, Name = request.Name.Trim(),
+        var monitor = new Monitor { OwnerId = ActorId, Name = request.Name.Trim(),
             Description = request.Description?.Trim(), EmailNotificationsEnabled = request.EmailNotificationsEnabled,
             CreatedAt = time.GetUtcNow() };
         db.Monitors.Add(monitor);
@@ -48,14 +51,17 @@ public sealed class MonitorsController(AppDbContext db, TimeProvider time) : Con
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var monitor = await db.LockMonitorAsync(id, ct);
-        if (monitor is null || monitor.OwnerId != OwnerId) return NotFound();
+        if (monitor is null) return NotFound();
+        var role = await db.RoleAsync(monitor, ActorId, ct);
+        if (role is null) return NotFound();
+        if (role == MonitorRoles.Viewer) return Forbid();
         monitor.Name = request.Name.Trim();
         monitor.Description = request.Description?.Trim();
         monitor.EmailNotificationsEnabled = request.EmailNotificationsEnabled;
         await db.SaveChangesAsync(ct);
         await db.Entry(monitor).Collection(m => m.Checks).LoadAsync(ct);
         await tx.CommitAsync(ct);
-        return monitor.ToResponse();
+        return monitor.ToResponse(role);
     }
 
     [HttpDelete("{id:guid}")]
@@ -64,7 +70,10 @@ public sealed class MonitorsController(AppDbContext db, TimeProvider time) : Con
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var monitor = await db.LockMonitorAsync(id, ct);
-        if (monitor is null || monitor.OwnerId != OwnerId) return NotFound();
+        if (monitor is null) return NotFound();
+        var role = await db.RoleAsync(monitor, ActorId, ct);
+        if (role is null) return NotFound();
+        if (role != MonitorRoles.Owner) return Forbid();
         var now = time.GetUtcNow();
         if (await db.Checks.AnyAsync(c => c.MonitorId == id && c.RunLeaseId != null && c.LeaseExpiresAt > now, ct))
             return Problem(statusCode: 409, title: "A check is running. Try again after it completes.",
@@ -79,7 +88,7 @@ public sealed class MonitorsController(AppDbContext db, TimeProvider time) : Con
     public async Task<ActionResult<Page<IncidentResponse>>> Incidents(Guid id, bool? isOpen = null,
         [Range(1, 100000)] int page = 1, [Range(1, 100)] int pageSize = 20, CancellationToken ct = default)
     {
-        if (!await db.Monitors.AnyAsync(m => m.Id == id && m.OwnerId == OwnerId, ct)) return NotFound();
+        if (!await db.VisibleTo(ActorId).AnyAsync(m => m.Id == id, ct)) return NotFound();
         var query = db.Incidents.AsNoTracking().Where(i => i.Check.MonitorId == id);
         if (isOpen is not null) query = query.Where(i => (i.ClosedAt == null) == isOpen);
         var total = await query.CountAsync(ct);
