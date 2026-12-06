@@ -44,6 +44,8 @@ public sealed record IncidentResponse(Guid Id, Guid CheckId, DateTimeOffset Open
     double DurationSeconds, string Reason, Guid OpenedByResultId, Guid? ClosedByResultId);
 public sealed record StatisticsResponse(int TotalRuns, int SuccessfulRuns, int FailedRuns, int InternalErrors,
     double? SuccessRatePercent, double? AverageDurationMs, double? MinDurationMs, double? MaxDurationMs);
+public sealed record IncidentDetailsResponse(IncidentResponse Incident, int FailureThreshold,
+    IReadOnlyList<ResultResponse> Results);
 
 internal static class MonitoringMapping
 {

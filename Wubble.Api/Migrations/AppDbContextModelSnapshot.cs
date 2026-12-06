@@ -288,6 +288,9 @@ namespace Wubble.Api.Migrations
                     b.Property<Guid?>("ClosedByResultId")
                         .HasColumnType("uuid");
 
+                    b.Property<int?>("FailureThreshold")
+                        .HasColumnType("integer");
+
                     b.Property<DateTimeOffset>("OpenedAt")
                         .HasColumnType("timestamp with time zone");
 

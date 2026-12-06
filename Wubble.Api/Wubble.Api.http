@@ -44,4 +44,6 @@ Content-Type: application/json
 GET {{host}}/api/auth/me
 Authorization: Bearer {{accessToken}}
 
-###
+### Общая лента событий пользователя
+GET {{host}}/api/incidents?page=1&pageSize=10
+Authorization: Bearer {{accessToken}}

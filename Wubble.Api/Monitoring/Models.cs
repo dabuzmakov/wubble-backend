@@ -86,6 +86,8 @@ public sealed class Incident
     public DateTimeOffset OpenedAt { get; set; }
     public DateTimeOffset? ClosedAt { get; set; }
     public string Reason { get; set; } = "";
+
+    public int? FailureThreshold { get; set; }
 }
 
 // Событие сохраняется в той же транзакции, что и инцидент. Сбой SMTP не теряет событие.

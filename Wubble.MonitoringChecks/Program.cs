@@ -199,6 +199,19 @@ try
     await Read<ResultResponse>(await client.PostAsync(endpoint + "/run", null));
     incidents = await Read<Page<IncidentResponse>>(await client.GetAsync(endpoint + "/incidents"));
     Assert(incidents.Items[0].ClosedAt != null && incidents.Items[0].ClosedByResultId != null, "Recovery closes incident");
+    // Проверяем общую ленту событий.
+    var events = await Read<Page<EventResponse>>(
+        await client.GetAsync("/api/incidents"));
+
+    Assert(events.TotalCount == 2,
+        "Event feed contains opening and recovery");
+
+    Assert(events.Items[0].Type == "Up"
+        && events.Items[1].Type == "Down",
+        "Event feed sorted by occurrence time");
+
+    Assert(events.Items.All(e => e.MonitorId == monitor.Id),
+        "Event feed contains events from accessible monitors");
     await eventWorker.SendPendingAsync(default);
     Assert(app.Mail.Sent.Count == 2, "Recovery email sent once");
     var stats = await Read<StatisticsResponse>(await client.GetAsync(endpoint + "/statistics"));
@@ -251,12 +264,18 @@ try
     var acceptance = new { invite.Token };
     Assert((await outsider.PostAsJsonAsync(invitations + "/accept", acceptance)).StatusCode == HttpStatusCode.NoContent,
         "Viewer accepts invitation");
+    var sharedEvents = await Read<Page<EventResponse>>(
+    await outsider.GetAsync("/api/incidents"));
+
+    Assert(sharedEvents.TotalCount == 2,
+        "Shared monitor events visible to member");
     Assert((await outsider.PostAsJsonAsync(invitations + "/accept", acceptance)).StatusCode == HttpStatusCode.NotFound,
         "Invitation can be used once");
     Assert((await Read<Page<MonitorResponse>>(await outsider.GetAsync("/api/monitors"))).Items.Single().Role == "Viewer"
         && (await Read<MonitorResponse>(await outsider.GetAsync(root))).Role == "Viewer", "Shared monitor exposes caller role");
     foreach (var route in new[] { checks, endpoint, endpoint + "/results", endpoint + "/results/" + first.Id,
-        endpoint + "/statistics", endpoint + "/incidents", root + "/incidents", members })
+    endpoint + "/statistics", endpoint + "/incidents", root + "/incidents", members,
+    "/api/incidents" })
         Assert((await outsider.GetAsync(route)).IsSuccessStatusCode, "Viewer can read " + route);
     Assert((await outsider.PostAsync(endpoint + "/run", null)).StatusCode == HttpStatusCode.Forbidden
         && (await outsider.DeleteAsync(endpoint)).StatusCode == HttpStatusCode.Forbidden, "Viewer cannot run or delete checks");

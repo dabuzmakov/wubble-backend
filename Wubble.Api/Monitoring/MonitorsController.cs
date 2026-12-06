@@ -76,8 +76,11 @@ public sealed class MonitorsController(AppDbContext db, TimeProvider time) : Con
         if (role != MonitorRoles.Owner) return Forbid();
         var now = time.GetUtcNow();
         if (await db.Checks.AnyAsync(c => c.MonitorId == id && c.RunLeaseId != null && c.LeaseExpiresAt > now, ct))
+        {
             return Problem(statusCode: 409, title: "A check is running. Try again after it completes.",
                 extensions: new Dictionary<string, object?> { ["code"] = "already_running" });
+        }
+
         db.Monitors.Remove(monitor);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);

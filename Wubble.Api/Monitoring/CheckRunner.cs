@@ -64,9 +64,15 @@ public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCap
             if (check is null || check.RunLeaseId != lease) return new(Error: "lease_lost");
             var result = new CheckResult
             {
-                CheckId = checkId, Trigger = trigger, StartedAt = started, CompletedAt = time.GetUtcNow(),
-                DurationMs = probe.DurationMs, Outcome = probe.Outcome, StatusCode = probe.StatusCode,
-                ErrorCode = probe.ErrorCode, ErrorMessage = probe.ErrorMessage,
+                CheckId = checkId,
+                Trigger = trigger,
+                StartedAt = started,
+                CompletedAt = time.GetUtcNow(),
+                DurationMs = probe.DurationMs,
+                Outcome = probe.Outcome,
+                StatusCode = probe.StatusCode,
+                ErrorCode = probe.ErrorCode,
+                ErrorMessage = probe.ErrorMessage,
             };
             db.CheckResults.Add(result);
             check.LastOutcome = result.Outcome;
@@ -91,13 +97,21 @@ public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCap
             return;
         }
         var incident = await db.Incidents.SingleOrDefaultAsync(i => i.CheckId == check.Id && i.ClosedAt == null, ct);
+
         if (result.Outcome == CheckOutcome.Down)
         {
             check.ConsecutiveSuccesses = 0;
             check.ConsecutiveFailures = Math.Min(check.ConsecutiveFailures + 1, check.FailureThreshold);
             if (incident is not null || check.ConsecutiveFailures < check.FailureThreshold) return;
-            incident = new Incident { CheckId = check.Id, OpenedAt = result.CompletedAt,
-                OpenedByResultId = result.Id, Reason = result.ErrorMessage ?? "Check failed." };
+
+            incident = new Incident
+            {
+                CheckId = check.Id,
+                OpenedAt = result.CompletedAt,
+                OpenedByResultId = result.Id,
+                Reason = result.ErrorMessage ?? "Check failed.",
+                FailureThreshold = check.FailureThreshold
+            };
             db.Incidents.Add(incident);
             Enqueue(monitor, incident, result.CompletedAt, recovery: false);
         }
@@ -114,7 +128,13 @@ public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCap
     private void Enqueue(Monitor monitor, Incident incident, DateTimeOffset now, bool recovery)
     {
         if (!monitor.EmailNotificationsEnabled) return;
-        db.IncidentNotifications.Add(new IncidentNotification { MonitorId = monitor.Id,
-            IncidentId = incident.Id, IsRecovery = recovery, CreatedAt = now, NextAttemptAt = now });
+        db.IncidentNotifications.Add(new IncidentNotification
+        {
+            MonitorId = monitor.Id,
+            IncidentId = incident.Id,
+            IsRecovery = recovery,
+            CreatedAt = now,
+            NextAttemptAt = now
+        });
     }
 }

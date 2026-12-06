@@ -120,6 +120,43 @@ public sealed class ChecksController(AppDbContext db, CheckRunner runner, TimePr
         return NoContent();
     }
 
+    // ChecksController.cs: новый метод после Incidents
+    [HttpGet("{id:guid}/incidents/{incidentId:guid}")]
+    public async Task<ActionResult<IncidentDetailsResponse>> Incident(Guid monitorId, Guid id,
+        Guid incidentId, CancellationToken ct)
+    {
+        var check = await VisibleChecks.AsNoTracking()
+            .SingleOrDefaultAsync(c => c.Id == id && c.MonitorId == monitorId, ct);
+        if (check is null) return NotFound();
+
+        var incident = await db.Incidents.AsNoTracking()
+            .SingleOrDefaultAsync(i => i.Id == incidentId && i.CheckId == id, ct);
+        if (incident is null) return NotFound();
+
+        var threshold = incident.FailureThreshold ?? check.FailureThreshold;
+        var results = db.CheckResults.AsNoTracking().Where(r => r.CheckId == id);
+        var opening = await results.SingleOrDefaultAsync(r => r.Id == incident.OpenedByResultId, ct);
+
+        var related = new List<CheckResult>();
+        if (opening is not null)
+        {
+            // Неудачи, которые открыли инцидент, включая открывающую.
+            var before = await results.Where(r => r.StartedAt <= opening.StartedAt)
+                .OrderByDescending(r => r.StartedAt).Take(threshold).ToListAsync(ct);
+
+            // Всё, что было дальше, до восстановления включительно.
+            var after = results.Where(r => r.StartedAt > opening.StartedAt);
+            if (incident.ClosedAt is { } closedAt)
+                after = after.Where(r => r.StartedAt <= closedAt);
+
+            related.AddRange(await after.OrderByDescending(r => r.StartedAt).Take(1000).ToListAsync(ct));
+            related.AddRange(before);
+        }
+
+        return new IncidentDetailsResponse(incident.ToResponse(time.GetUtcNow()), threshold,
+            related.Select(r => r.ToResponse()).ToArray());
+    }
+
     [HttpPost("{id:guid}/run")]
     [EnableRateLimiting("monitoring-run")]
     public async Task<ActionResult<ResultResponse>> Run(Guid monitorId, Guid id, CancellationToken ct)

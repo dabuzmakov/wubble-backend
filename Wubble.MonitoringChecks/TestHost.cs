@@ -30,7 +30,10 @@ internal sealed class ApiFactory(string connection) : WebApplicationFactory<Wubb
         {
             foreach (var service in services.Where(s => s.ServiceType == typeof(IHostedService)
                 && (s.ImplementationType == typeof(MonitoringScheduler) || s.ImplementationType == typeof(IncidentNotificationWorker))).ToArray())
+            {
                 services.Remove(service);
+            }
+
             services.RemoveAll<ICheckExecutor>();
             services.AddSingleton<ICheckExecutor>(Executor);
             services.RemoveAll<IMailSender>();
