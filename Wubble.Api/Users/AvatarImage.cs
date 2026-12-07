@@ -4,7 +4,7 @@ namespace Wubble.Api.Users;
 
 internal static class AvatarImage
 {
-    public const int MaxBytes = 2 * 1024 * 1024;
+    public const int MaxBytes = 5 * 1024 * 1024;
 
     public static async Task<byte[]?> ReadAsync(IFormFile file, CancellationToken ct)
     {
