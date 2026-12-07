@@ -7,7 +7,7 @@ namespace Wubble.Api.Auth;
 
 [ApiController]
 [Route("api/auth")]
-public sealed class AuthController(AuthService auth, AuthCookies cookies, OriginGuard originGuard, RecaptchaVerifier recaptchaVerifier) : ControllerBase
+public sealed class AuthController(AuthService auth, AuthCookies cookies, OriginGuard originGuard, IRecaptchaVerifier recaptchaVerifier) : ControllerBase
 {
     /// <summary>Регистрация. Токены не выдаются — сначала нужно подтвердить email.</summary>
     [HttpPost("register")]

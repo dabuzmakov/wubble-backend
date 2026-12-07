@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Wubble.Api.Email;
 using Wubble.Api.Monitoring;
+using Wubble.Api.Auth;
 
 namespace Wubble.MonitoringChecks;
 
@@ -38,23 +39,31 @@ internal sealed class ApiFactory(string connection) : WebApplicationFactory<Wubb
             services.AddSingleton<ICheckExecutor>(Executor);
             services.RemoveAll<IMailSender>();
             services.AddSingleton<IMailSender>(Mail);
+            services.RemoveAll<IRecaptchaVerifier>();
+            services.AddSingleton<IRecaptchaVerifier, FakeRecaptchaVerifier>();
         });
     }
 }
+
 internal sealed class FakeExecutor : ICheckExecutor
 {
     public ProbeResult Next { get; set; } = new(CheckOutcome.Up, 200, 12);
     public int Calls;
+    public ConcurrentQueue<Guid> Executed { get; } = new();
     public TaskCompletionSource? Started { get; set; }
     public TaskCompletionSource? Release { get; set; }
     public async Task<ProbeResult> ExecuteAsync(Check check, CancellationToken ct)
     {
         Interlocked.Increment(ref Calls);
+        Executed.Enqueue(check.Id);
         Started?.TrySetResult();
-        if (Release is { } gate) await gate.Task.WaitAsync(ct);
+        if (Release is { } gate)
+            await gate.Task.WaitAsync(ct);
+
         return Next;
     }
 }
+
 internal sealed class FakeMailSender : IMailSender
 {
     public ConcurrentQueue<OutgoingEmail> Sent { get; } = new();
@@ -69,4 +78,13 @@ internal sealed class FakeMailSender : IMailSender
 internal sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => send(request, ct);
+}
+
+
+internal sealed class FakeRecaptchaVerifier : IRecaptchaVerifier
+{
+    public Task<bool> IsValidAsync(string token, CancellationToken ct)
+    {
+        return Task.FromResult(token == "test-recaptcha-token");
+    }
 }

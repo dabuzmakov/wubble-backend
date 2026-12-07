@@ -43,7 +43,7 @@ var recaptchaOptionsBuilder = builder.Services
 if (!isOpenApiGeneration)
     recaptchaOptionsBuilder.ValidateOnStart();
 
-builder.Services.AddHttpClient<RecaptchaVerifier>();
+builder.Services.AddHttpClient<IRecaptchaVerifier, RecaptchaVerifier>();
 builder.Services.AddOptions<AuthOptions>().BindConfiguration(AuthOptions.Section);
 builder.Services.AddOptions<CorsSettings>().BindConfiguration(CorsSettings.Section);
 builder.Services.AddOptions<EmailOptions>().BindConfiguration(EmailOptions.Section);

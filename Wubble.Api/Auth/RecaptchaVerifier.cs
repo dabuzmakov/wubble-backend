@@ -6,7 +6,7 @@ namespace Wubble.Api.Auth;
 
 public sealed class RecaptchaVerifier(
     HttpClient httpClient,
-    IOptions<RecaptchaOptions> options)
+    IOptions<RecaptchaOptions> options) : IRecaptchaVerifier
 {
     private const string VerifyUrl =
         "https://www.google.com/recaptcha/api/siteverify";
@@ -36,7 +36,7 @@ public sealed class RecaptchaVerifier(
         var result = await response.Content
             .ReadFromJsonAsync<RecaptchaResponse>(ct);
 
-        return result?.Success == true;
+        return result?.Success is true;
     }
 
     private sealed record RecaptchaResponse(

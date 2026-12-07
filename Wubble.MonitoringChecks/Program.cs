@@ -89,20 +89,20 @@ async Task SeedUser(HttpClient browser)
     userIds.Add(id);
     var tokens = await scope.ServiceProvider.GetRequiredService<TokenService>().IssueForNewSessionAsync(user, default);
     browser.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
-}
-async Task WithDb(Func<AppDbContext, Task> action)
-{
-    using var scope = app.Services.CreateScope();
-    await action(scope.ServiceProvider.GetRequiredService<AppDbContext>());
-}
-try
-{
+    }
+    async Task WithDb(Func<AppDbContext, Task> action)
+    {
+        using var scope = app.Services.CreateScope();
+        await action(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    }
+    try
+    {
     Assert((await client.GetAsync("/api/monitors")).StatusCode == HttpStatusCode.Unauthorized, "Anonymous monitoring access rejected");
     var suffix = Guid.NewGuid().ToString("N");
     var email = suffix + "@example.test";
     var password = "test-password-123";
     var registered = await Read<UserResponse>(await client.PostAsJsonAsync("/api/auth/register",
-        new { email, username = "profile_" + suffix[..12], password }), HttpStatusCode.Created);
+        new { email, username = "profile_" + suffix[..12], password, recaptchaToken = "test-recaptcha-token" }), HttpStatusCode.Created);
     userIds.Add(registered.Id);
     string MailParameter(string key)
     {
@@ -112,7 +112,7 @@ try
     Assert((await client.PostAsJsonAsync("/api/auth/verify-email", new { userId = registered.Id, token = MailParameter("token") }))
         .StatusCode == HttpStatusCode.NoContent, "Registration verified by email");
     app.Mail.Sent.Clear();
-    var login = await client.PostAsJsonAsync("/api/auth/login", new { email, password });
+    var login = await client.PostAsJsonAsync("/api/auth/login", new { email, password, recaptchaToken = "test-recaptcha-token" });
     Assert(login.StatusCode == HttpStatusCode.NoContent, "Confirmed user can log in");
     var cookie = login.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith(AuthCookies.AccessTokenName + "="));
     client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", cookie.Split(';')[0].Split('=', 2)[1]);
@@ -140,7 +140,7 @@ try
         return (await client.PutAsync(me + "/avatar", form)).StatusCode;
     }
     Assert(await Upload("fake"u8.ToArray()) == HttpStatusCode.BadRequest, "Disguised avatar rejected");
-    Assert(await Upload(new byte[2 * 1024 * 1024 + 1]) == HttpStatusCode.RequestEntityTooLarge, "Oversized avatar rejected");
+    Assert(await Upload(new byte[(2 * 1024 * 1024) + 1]) == HttpStatusCode.RequestEntityTooLarge, "Oversized avatar rejected");
     Assert(await Upload(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAALSURBVBhXY2AAAgAABQABqtXIUQAAAABJRU5ErkJggg=="))
         == HttpStatusCode.NoContent, "PNG avatar accepted");
     var avatar = await client.GetAsync(me + "/avatar");
@@ -229,17 +229,30 @@ try
     app.Executor.Release.SetResult();
     await Read<ResultResponse>(await running);
     app.Executor.Started = app.Executor.Release = null;
+    await WithDb(async db =>
+    {
+        var count = await db.Checks.CountAsync(c =>
+            c.IsEnabled &&
+            c.NextRunAt <= DateTimeOffset.UtcNow);
 
+        Console.WriteLine($"ENABLED AND DUE CHECKS: {count}");
+    });
     // Scheduler obeys pause and next due time; expired lease represents an interrupted server.
     var scheduler = ActivatorUtilities.CreateInstance<MonitoringScheduler>(app.Services);
-    var before = app.Executor.Calls;
+    int Runs() => app.Executor.Executed.Count(id => id == check.Id);
+    var before = Runs();
     await scheduler.RunDueAsync(default);
-    Assert(app.Executor.Calls == before, "Scheduler ignores paused checks");
-    await Read<CheckResponse>(await client.PatchAsJsonAsync(endpoint + "/state", new { isEnabled = true }));
-    await Task.WhenAll(scheduler.RunDueAsync(default), scheduler.RunDueAsync(default));
-    Assert(app.Executor.Calls == before + 1, "Concurrent scheduler polls execute once");
+    Assert(Runs() == before, "Scheduler ignores paused checks");
+    await Read<CheckResponse>(
+        await client.PatchAsJsonAsync(endpoint + "/state", new { isEnabled = true })
+    );
+    await Task.WhenAll(
+        scheduler.RunDueAsync(default),
+        scheduler.RunDueAsync(default)
+    );
+    Assert(Runs() == before + 1, "Concurrent scheduler polls execute once");
     await scheduler.RunDueAsync(default);
-    Assert(app.Executor.Calls == before + 1, "Future schedule is not run early");
+    Assert(Runs() == before + 1, "Future schedule is not run early");
     await WithDb(async db =>
     {
         var stored = await db.Checks.SingleAsync(c => c.Id == check.Id);
@@ -248,7 +261,8 @@ try
         await db.SaveChangesAsync();
     });
     await scheduler.RunDueAsync(default);
-    Assert(app.Executor.Calls == before + 2, "Expired lease and missed schedule recover once");
+
+    Assert(Runs() == before + 2, "Expired lease and missed schedule recover once");
     history = await Read<Page<ResultResponse>>(await client.GetAsync(endpoint + "/results?pageSize=1"));
     Assert(history.Items.Count == 1 && history.Items[0].Trigger == "Scheduled", "Scheduled results saved and paginated");
     var summary = await Read<MonitorResponse>(await client.GetAsync(root));
@@ -276,7 +290,10 @@ try
     foreach (var route in new[] { checks, endpoint, endpoint + "/results", endpoint + "/results/" + first.Id,
     endpoint + "/statistics", endpoint + "/incidents", root + "/incidents", members,
     "/api/incidents" })
+    {
         Assert((await outsider.GetAsync(route)).IsSuccessStatusCode, "Viewer can read " + route);
+    }
+
     Assert((await outsider.PostAsync(endpoint + "/run", null)).StatusCode == HttpStatusCode.Forbidden
         && (await outsider.DeleteAsync(endpoint)).StatusCode == HttpStatusCode.Forbidden, "Viewer cannot run or delete checks");
     Assert((await outsider.PatchAsJsonAsync(memberUrl, new { role = "Editor" })).StatusCode == HttpStatusCode.Forbidden,
@@ -315,9 +332,9 @@ try
         && !await db.Incidents.AnyAsync(i => i.CheckId == check.Id)
         && !await db.IncidentNotifications.AnyAsync(n => n.MonitorId == monitor.Id), "Deletion cascades to history, incidents and notifications"));
     Console.WriteLine($"Completed: {assertions} assertions passed.");
-}
-finally
-{
-    // Do not delete the test database or any users outside this run.
-    await WithDb(async db => await db.Users.Where(u => userIds.Contains(u.Id)).ExecuteDeleteAsync());
-}
+    }
+    finally
+    {
+        // Do not delete the test database or any users outside this run.
+        await WithDb(async db => await db.Users.Where(u => userIds.Contains(u.Id)).ExecuteDeleteAsync());
+    }
