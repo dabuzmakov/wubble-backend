@@ -40,7 +40,8 @@ public sealed class AuthCookies(
     {
         HttpOnly = false,
         Secure = true,
-        SameSite = _isDevelopment ? SameSiteMode.None : SameSiteMode.Strict,
+        // SameSite = _isDevelopment ? SameSiteMode.None : SameSiteMode.Strict,
+        SameSite = SameSiteMode.None,
         Domain = string.IsNullOrWhiteSpace(_options.AccessTokenCookieDomain)
             ? null
             : _options.AccessTokenCookieDomain,
@@ -53,7 +54,8 @@ public sealed class AuthCookies(
     {
         HttpOnly = true,
         Secure = true,
-        SameSite = _isDevelopment ? SameSiteMode.None : SameSiteMode.Strict,
+        // SameSite = _isDevelopment ? SameSiteMode.None : SameSiteMode.Strict,
+        SameSite = SameSiteMode.None,
         Path = RefreshTokenPath,
         Expires = expires,
         IsEssential = true,
