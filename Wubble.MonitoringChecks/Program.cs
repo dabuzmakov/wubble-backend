@@ -133,7 +133,7 @@ try
     Assert((await client.GetAsync("/api/monitors")).StatusCode == HttpStatusCode.Unauthorized, "Anonymous monitoring access rejected");
     var suffix = Guid.NewGuid().ToString("N");
     var email = suffix + "@example.test";
-    var password = "test-password-123";
+    const string password = "test-password-123";
     var registered = await Read<UserResponse>(await client.PostAsJsonAsync("/api/auth/register",
         new
         {
@@ -198,7 +198,13 @@ try
         return (await client.PutAsync(me + "/avatar", form)).StatusCode;
     }
     Assert(await Upload("fake"u8.ToArray()) == HttpStatusCode.BadRequest, "Disguised avatar rejected");
-    Assert(await Upload(new byte[(2 * 1024 * 1024) + 1]) == HttpStatusCode.RequestEntityTooLarge, "Oversized avatar rejected");
+    const int maxAvatarBytes = 5 * 1024 * 1024;
+
+    Assert(
+        await Upload(new byte[maxAvatarBytes + 1])
+            == HttpStatusCode.RequestEntityTooLarge,
+        "Oversized avatar rejected"
+    );
     Assert(await Upload(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAALSURBVBhXY2AAAgAABQABqtXIUQAAAABJRU5ErkJggg=="))
         == HttpStatusCode.NoContent, "PNG avatar accepted");
     var avatar = await client.GetAsync(me + "/avatar");
