@@ -38,7 +38,11 @@ public sealed class ProfileController(UserManager<User> users, AppDbContext db, 
     public async Task<ActionResult<UserResponse>> Update(ProfileNameRequest request)
     {
         var user = await users.GetUserAsync(User);
-        if (user is null) return Unauthorized();
+        if (user is null)
+        {
+            return Unauthorized();
+        }
+
         user.DisplayName = request.DisplayName.Trim();
         var result = await users.UpdateAsync(user);
         return result.Succeeded ? UserResponse.From(user) : Conflict();
@@ -49,16 +53,27 @@ public sealed class ProfileController(UserManager<User> users, AppDbContext db, 
     public async Task<IActionResult> RequestEmail(ProfileEmailRequest request, CancellationToken ct)
     {
         var user = await users.GetUserAsync(User);
-        if (user is null) return Unauthorized();
+        if (user is null)
+        {
+            return Unauthorized();
+        }
+
         var email = request.Email.Trim();
-        if (await users.FindByEmailAsync(email) is not null) return EmailTaken();
+        if (await users.FindByEmailAsync(email) is not null)
+        {
+            return EmailTaken();
+        }
+
         var token = await users.GenerateChangeEmailTokenAsync(user, email);
         var link = QueryHelpers.AddQueryString(options.Value.FrontendBaseUrl.TrimEnd('/') + "/confirm-email-change",
             new Dictionary<string, string?> { ["email"] = email, ["token"] = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token)) });
         var message = new OutgoingEmail(email, "Подтвердите новый email в Wubble",
             $"<p>Для смены почты в Wubble <a href=\"{WebUtility.HtmlEncode(link)}\">подтвердите новый адрес</a>.</p>",
             $"Для смены почты в Wubble подтвердите новый адрес:\n{link}");
-        try { await mail.SendAsync(message, ct); }
+        try
+        {
+            await mail.SendAsync(message, ct);
+        }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Email change delivery failed for user {UserId}", user.Id);
@@ -72,19 +87,37 @@ public sealed class ProfileController(UserManager<User> users, AppDbContext db, 
     public async Task<IActionResult> ConfirmEmail(ConfirmProfileEmailRequest request)
     {
         var user = await users.GetUserAsync(User);
-        if (user is null) return Unauthorized();
+        if (user is null)
+        {
+            return Unauthorized();
+        }
+
         var token = EmailVerificationService.DecodeToken(request.Token);
         if (token is not null)
         {
             try
             {
                 var result = await users.ChangeEmailAsync(user, request.Email.Trim(), token);
-                if (result.Succeeded) return NoContent();
-                if (result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.DuplicateEmail))) return EmailTaken();
-                if (result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.ConcurrencyFailure))) return Conflict();
+                if (result.Succeeded)
+                {
+                    return NoContent();
+                }
+
+                if (result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.DuplicateEmail)))
+                {
+                    return EmailTaken();
+                }
+
+                if (result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.ConcurrencyFailure)))
+                {
+                    return Conflict();
+                }
             }
             catch (DbUpdateException ex) when (ex.InnerException is PostgresException
-                { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "EmailIndex" }) { return EmailTaken(); }
+            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "EmailIndex" })
+            {
+                return EmailTaken();
+            }
         }
         return Problem(statusCode: 400, title: AuthErrors.InvalidVerificationToken.Title,
             extensions: new Dictionary<string, object?> { ["code"] = AuthErrors.InvalidVerificationToken.Code });
@@ -97,9 +130,22 @@ public sealed class ProfileController(UserManager<User> users, AppDbContext db, 
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> UploadAvatar(IFormFile file, CancellationToken ct)
     {
-        if (file.Length > AvatarImage.MaxBytes) return StatusCode(413);
+        if (file.Length > AvatarImage.MaxBytes)
+        {
+            return StatusCode(
+                StatusCodes.Status413PayloadTooLarge,
+                new
+                {
+                    message = "Avatar file is too large."
+                }
+            );
+        }
         var bytes = await AvatarImage.ReadAsync(file, ct);
-        if (bytes is null) return Problem(statusCode: 400, title: "Expected a PNG or JPEG up to 2048 × 2048 pixels.");
+        if (bytes is null)
+        {
+            return Problem(statusCode: 400, title: "Expected a PNG or JPEG up to 2048 × 2048 pixels.");
+        }
+
         var userId = Guid.Parse(users.GetUserId(User)!);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "UserAvatars" ("UserId", "Content") VALUES ({userId}, {bytes})

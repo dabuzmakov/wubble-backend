@@ -16,7 +16,9 @@ public sealed class RecaptchaVerifier(
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(token))
+        {
             return false;
+        }
 
         var parameters = new Dictionary<string, string>
         {

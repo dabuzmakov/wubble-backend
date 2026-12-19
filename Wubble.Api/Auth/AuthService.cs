@@ -24,9 +24,14 @@ public sealed class AuthService(
         // Предпроверки дают понятные 409; гонку двух одновременных регистраций
         // всё равно ловит уникальный индекс Identity (см. MapIdentityErrors).
         if (await users.FindByEmailAsync(email) is not null)
+        {
             return AuthErrors.EmailTaken;
+        }
+
         if (await users.FindByNameAsync(username) is not null)
+        {
             return AuthErrors.UsernameTaken;
+        }
 
         var user = new User
         {
@@ -52,7 +57,9 @@ public sealed class AuthService(
             return AuthErrors.UsernameTaken;
         }
         if (!created.Succeeded)
+        {
             return MapIdentityErrors(created);
+        }
 
         var issued = await tokens.IssueForNewSessionAsync(user, ct);
 
@@ -68,7 +75,9 @@ public sealed class AuthService(
     {
         var user = await users.FindByEmailAsync(request.Email.Trim());
         if (user is null)
+        {
             return AuthErrors.InvalidCredentials;
+        }
 
         // RequireConfirmedEmail в настройках Identity намеренно выключен:
         // SignInManager проверяет его ДО пароля, и ответ «email не подтверждён»
@@ -76,9 +85,14 @@ public sealed class AuthService(
         var check = await signIn.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: true);
 
         if (check.IsLockedOut)
+        {
             return AuthErrors.AccountLocked;
+        }
+
         if (!check.Succeeded)
+        {
             return AuthErrors.InvalidCredentials;
+        }
 
         return await tokens.IssueForNewSessionAsync(user, ct);
     }
@@ -100,13 +114,20 @@ public sealed class AuthService(
     {
         var user = await users.FindByIdAsync(request.UserId.ToString());
         if (user is null)
+        {
             return AuthErrors.InvalidVerificationToken;
+        }
+
         if (user.EmailConfirmed)
+        {
             return null;
+        }
 
         var token = EmailVerificationService.DecodeToken(request.Token);
         if (token is null)
+        {
             return AuthErrors.InvalidVerificationToken;
+        }
 
         var result = await users.ConfirmEmailAsync(user, token);
         return result.Succeeded ? null : AuthErrors.InvalidVerificationToken;
@@ -120,7 +141,9 @@ public sealed class AuthService(
     {
         var user = await users.FindByEmailAsync(request.Email.Trim());
         if (user?.EmailConfirmed is not false)
+        {
             return;
+        }
 
         if (user.LastVerificationEmailSentAt is { } lastSent
             && time.GetUtcNow() - lastSent < options.Value.VerificationEmailCooldown)
@@ -136,9 +159,14 @@ public sealed class AuthService(
         var codes = result.Errors.Select(e => e.Code).ToHashSet();
 
         if (codes.Contains(nameof(IdentityErrorDescriber.DuplicateEmail)))
+        {
             return AuthErrors.EmailTaken;
+        }
+
         if (codes.Contains(nameof(IdentityErrorDescriber.DuplicateUserName)))
+        {
             return AuthErrors.UsernameTaken;
+        }
 
         var errors = result.Errors
             .GroupBy(e => FieldFor(e.Code))

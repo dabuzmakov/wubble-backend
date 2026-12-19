@@ -14,8 +14,16 @@ public static class MonitorRoles
 
     public static Task<string?> RoleAsync(this AppDbContext db, Monitor? monitor, Guid userId, CancellationToken ct)
     {
-        if (monitor is null) return Task.FromResult<string?>(null);
-        if (monitor.OwnerId == userId) return Task.FromResult<string?>(Owner);
+        if (monitor is null)
+        {
+            return Task.FromResult<string?>(null);
+        }
+
+        if (monitor.OwnerId == userId)
+        {
+            return Task.FromResult<string?>(Owner);
+        }
+
         return db.MonitorMembers.Where(m => m.MonitorId == monitor.Id && m.UserId == userId)
             .Select(m => m.Role).SingleOrDefaultAsync(ct);
     }

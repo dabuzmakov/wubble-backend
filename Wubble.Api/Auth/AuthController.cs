@@ -30,7 +30,9 @@ public sealed class AuthController(AuthService auth, AuthCookies cookies, Origin
         var result = await auth.RegisterAsync(request, ct);
 
         if (result.Error is { } error)
+        {
             return ToProblem(error);
+        }
 
         cookies.Append(Response, result.Value!.Tokens);
 
@@ -49,7 +51,10 @@ public sealed class AuthController(AuthService auth, AuthCookies cookies, Origin
     public async Task<IActionResult> Login(LoginRequest request, CancellationToken ct)
     {
         if (!originGuard.IsAllowed(Request))
+        {
             return ToProblem(AuthErrors.ForbiddenOrigin);
+        }
+
         if (!await recaptchaVerifier.IsValidAsync(request.RecaptchaToken, ct))
         {
             return Problem(
@@ -58,7 +63,9 @@ public sealed class AuthController(AuthService auth, AuthCookies cookies, Origin
         }
         var result = await auth.LoginAsync(request, ct);
         if (result.Error is { } error)
+        {
             return ToProblem(error);
+        }
 
         cookies.Append(Response, result.Value!);
         return NoContent();
@@ -75,7 +82,9 @@ public sealed class AuthController(AuthService auth, AuthCookies cookies, Origin
     public async Task<IActionResult> Refresh(CancellationToken ct)
     {
         if (!originGuard.IsAllowed(Request))
+        {
             return ToProblem(AuthErrors.ForbiddenOrigin);
+        }
 
         var result = await auth.RefreshAsync(AuthCookies.ReadRefreshToken(Request), ct);
 
@@ -83,7 +92,10 @@ public sealed class AuthController(AuthService auth, AuthCookies cookies, Origin
         {
             // При гонке вкладок cookie НЕ трогаем: в браузере уже лежит новый валидный токен.
             if (error.Code != AuthErrors.RefreshTokenAlreadyRotated.Code)
+            {
                 cookies.Clear(Response);
+            }
+
             return ToProblem(error);
         }
 
@@ -97,7 +109,9 @@ public sealed class AuthController(AuthService auth, AuthCookies cookies, Origin
     public async Task<IActionResult> Logout(CancellationToken ct)
     {
         if (!originGuard.IsAllowed(Request))
+        {
             return ToProblem(AuthErrors.ForbiddenOrigin);
+        }
 
         await auth.LogoutAsync(AuthCookies.ReadRefreshToken(Request), ct);
         cookies.Clear(Response);
@@ -148,7 +162,9 @@ public sealed class AuthController(AuthService auth, AuthCookies cookies, Origin
             foreach (var (field, messages) in error.Errors)
             {
                 foreach (var message in messages)
+                {
                     modelState.AddModelError(field, message);
+                }
             }
 
             problem = ProblemDetailsFactory.CreateValidationProblemDetails(

@@ -41,13 +41,17 @@ public sealed class TokenService(
     public async Task<Result<IssuedTokens>> RotateAsync(string? rawToken, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(rawToken))
+        {
             return AuthErrors.InvalidRefreshToken;
+        }
 
         var hash = Hash(rawToken);
         var familyId = await db.RefreshTokens.Where(t => t.TokenHash == hash)
             .Select(t => (Guid?)t.FamilyId).SingleOrDefaultAsync(ct);
         if (familyId is null)
+        {
             return AuthErrors.InvalidRefreshToken;
+        }
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockFamilyAsync(familyId.Value, ct);
@@ -59,14 +63,18 @@ public sealed class TokenService(
             .SingleOrDefaultAsync(t => t.TokenHash == hash, ct);
 
         if (stored is null)
+        {
             return AuthErrors.InvalidRefreshToken;
+        }
 
         if (stored.RevokedAt is { } revokedAt)
         {
             var rotatedMomentsAgo = stored.ReplacedById is not null
                                     && now - revokedAt <= _auth.RefreshTokenReuseGracePeriod;
             if (rotatedMomentsAgo)
+            {
                 return AuthErrors.RefreshTokenAlreadyRotated;
+            }
 
             await RevokeFamilyAsync(stored.FamilyId, now, ct);
             await tx.CommitAsync(ct);
@@ -89,7 +97,9 @@ public sealed class TokenService(
                 .SetProperty(t => t.ReplacedById, (Guid?)next.Id), ct);
 
         if (won == 0)
+        {
             return AuthErrors.RefreshTokenAlreadyRotated; // транзакция откатится при dispose
+        }
 
         db.RefreshTokens.Add(next);
         await db.SaveChangesAsync(ct);
@@ -102,7 +112,9 @@ public sealed class TokenService(
     public async Task RevokeSessionAsync(string? rawToken, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(rawToken))
+        {
             return;
+        }
 
         var hash = Hash(rawToken);
         var familyId = await db.RefreshTokens

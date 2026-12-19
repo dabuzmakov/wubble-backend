@@ -13,7 +13,11 @@ var auth = Options.Create(new AuthOptions { RefreshTokenReuseGracePeriod = TimeS
 TokenService Service(AppDbContext db) => new(db, jwt, auth, TimeProvider.System);
 void Check(bool value, string message)
 {
-    if (!value) throw new Exception(message);
+    if (!value)
+    {
+        throw new Exception(message);
+    }
+
     Console.WriteLine("PASS: " + message);
 }
 async Task<Result<IssuedTokens>> Rotate(string raw)
@@ -29,8 +33,15 @@ async Task Logout(string raw)
 await using var setup = new AppDbContext(dbOptions);
 await setup.Database.MigrateAsync();
 var id = Guid.NewGuid();
-var user = new User { Id = id, UserName = id.ToString(), NormalizedUserName = id.ToString(),
-    Email = $"{id}@example.test", NormalizedEmail = $"{id}@EXAMPLE.TEST", EmailConfirmed = true };
+var user = new User
+{
+    Id = id,
+    UserName = id.ToString(),
+    NormalizedUserName = id.ToString(),
+    Email = $"{id}@example.test",
+    NormalizedEmail = $"{id}@EXAMPLE.TEST",
+    EmailConfirmed = true
+};
 setup.Users.Add(user);
 await setup.SaveChangesAsync();
 try
@@ -55,7 +66,10 @@ try
         var rotate = Rotate(tokens.RefreshToken);
         await Task.WhenAll(rotate, Logout(tokens.RefreshToken));
         if (rotate.Result.Value is { } issued)
+        {
             Check((await Rotate(issued.RefreshToken)).Error is not null, "Concurrent logout revokes replacement");
+        }
+
         Check(!await setup.RefreshTokens.AsNoTracking().AnyAsync(t => t.UserId == id && t.RevokedAt == null),
             "No active token after concurrent refresh/logout");
     }

@@ -24,7 +24,10 @@ public sealed class AuthOptions
     /// Domain для cookie с access-токеном. Должен быть общим для фронта и API,
     /// иначе фронт не сможет прочитать cookie. Пусто = host-only (подходит для localhost).
     /// </summary>
-    public string? AccessTokenCookieDomain { get; init; }
+    public string? AccessTokenCookieDomain
+    {
+        get; init;
+    }
 
     /// <summary>Скользящий срок: каждая ротация выдаёт токен на этот срок заново.</summary>
     public TimeSpan RefreshTokenLifetime { get; init; } = TimeSpan.FromDays(7);

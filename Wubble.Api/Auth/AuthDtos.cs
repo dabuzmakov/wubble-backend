@@ -35,7 +35,10 @@ public sealed class LoginRequest
 public sealed class VerifyEmailRequest
 {
     [Required]
-    public Guid UserId { get; init; }
+    public Guid UserId
+    {
+        get; init;
+    }
 
     [Required, MaxLength(2048)]
     public string Token { get; init; } = "";
@@ -52,7 +55,10 @@ public sealed record UserResponse(Guid Id, string Email, string Username, bool E
     public string DisplayName { get; init; } = Username;
 
     public static UserResponse From(User user) =>
-        new(user.Id, user.Email!, user.UserName!, user.EmailConfirmed) { DisplayName = user.DisplayName ?? user.UserName! };
+        new(user.Id, user.Email!, user.UserName!, user.EmailConfirmed)
+        {
+            DisplayName = user.DisplayName ?? user.UserName!
+        };
 }
 
 /// <summary>Внутренний результат выдачи токенов; наружу уходит только через cookie.</summary>

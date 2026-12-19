@@ -10,7 +10,11 @@ public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCap
 {
     public async Task<RunResult> RunAsync(Guid monitorId, Guid checkId, Guid? actorId, RunTrigger trigger, CancellationToken ct)
     {
-        if (!await capacity.Semaphore.WaitAsync(0, ct)) return new(Error: "capacity_reached");
+        if (!await capacity.Semaphore.WaitAsync(0, ct))
+        {
+            return new(Error: "capacity_reached");
+        }
+
         try
         {
             Check check;
@@ -18,20 +22,46 @@ public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCap
             await using (var tx = await db.Database.BeginTransactionAsync(ct))
             {
                 var monitor = await db.LockMonitorAsync(monitorId, ct);
-                if (monitor is null) return new(Error: "not_found");
+                if (monitor is null)
+                {
+                    return new(Error: "not_found");
+                }
+
                 if (trigger == RunTrigger.Manual)
                 {
-                    if (actorId is null) return new(Error: "not_found");
+                    if (actorId is null)
+                    {
+                        return new(Error: "not_found");
+                    }
+
                     var role = await db.RoleAsync(monitor, actorId.Value, ct);
-                    if (role is null) return new(Error: "not_found");
-                    if (role == MonitorRoles.Viewer) return new(Error: "forbidden");
+                    if (role is null)
+                    {
+                        return new(Error: "not_found");
+                    }
+
+                    if (role == MonitorRoles.Viewer)
+                    {
+                        return new(Error: "forbidden");
+                    }
                 }
                 check = (await db.Checks.SingleOrDefaultAsync(c => c.Id == checkId && c.MonitorId == monitorId, ct))!;
-                if (check is null) return new(Error: "not_found");
+                if (check is null)
+                {
+                    return new(Error: "not_found");
+                }
+
                 var now = time.GetUtcNow();
-                if (check.RunLeaseId != null && check.LeaseExpiresAt > now) return new(Error: "already_running");
+                if (check.RunLeaseId != null && check.LeaseExpiresAt > now)
+                {
+                    return new(Error: "already_running");
+                }
+
                 if (trigger == RunTrigger.Scheduled && (!check.IsEnabled || check.NextRunAt > now || check.NextRunAt == null))
+                {
                     return new(Error: "not_due");
+                }
+
                 check.RunLeaseId = lease;
                 check.LeaseExpiresAt = now.AddSeconds(check.TimeoutSeconds + 60);
                 await db.SaveChangesAsync(ct);
@@ -59,9 +89,17 @@ public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCap
             var saveCt = saveDeadline.Token;
             await using var finish = await db.Database.BeginTransactionAsync(saveCt);
             var parent = await db.LockMonitorAsync(monitorId, saveCt);
-            if (parent is null) return new(Error: "not_found");
+            if (parent is null)
+            {
+                return new(Error: "not_found");
+            }
+
             check = (await db.Checks.SingleOrDefaultAsync(c => c.Id == checkId, saveCt))!;
-            if (check is null || check.RunLeaseId != lease) return new(Error: "lease_lost");
+            if (check is null || check.RunLeaseId != lease)
+            {
+                return new(Error: "lease_lost");
+            }
+
             var result = new CheckResult
             {
                 CheckId = checkId,
@@ -102,7 +140,10 @@ public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCap
         {
             check.ConsecutiveSuccesses = 0;
             check.ConsecutiveFailures = Math.Min(check.ConsecutiveFailures + 1, check.FailureThreshold);
-            if (incident is not null || check.ConsecutiveFailures < check.FailureThreshold) return;
+            if (incident is not null || check.ConsecutiveFailures < check.FailureThreshold)
+            {
+                return;
+            }
 
             incident = new Incident
             {
@@ -119,7 +160,11 @@ public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCap
         {
             check.ConsecutiveFailures = 0;
             check.ConsecutiveSuccesses = Math.Min(check.ConsecutiveSuccesses + 1, check.RecoveryThreshold);
-            if (incident is null || check.ConsecutiveSuccesses < check.RecoveryThreshold) return;
+            if (incident is null || check.ConsecutiveSuccesses < check.RecoveryThreshold)
+            {
+                return;
+            }
+
             incident.ClosedAt = result.CompletedAt;
             incident.ClosedByResultId = result.Id;
             Enqueue(monitor, incident, result.CompletedAt, recovery: true);
@@ -127,7 +172,11 @@ public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCap
     }
     private void Enqueue(Monitor monitor, Incident incident, DateTimeOffset now, bool recovery)
     {
-        if (!monitor.EmailNotificationsEnabled) return;
+        if (!monitor.EmailNotificationsEnabled)
+        {
+            return;
+        }
+
         db.IncidentNotifications.Add(new IncidentNotification
         {
             MonitorId = monitor.Id,

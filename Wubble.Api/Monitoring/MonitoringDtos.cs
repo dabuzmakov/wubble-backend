@@ -5,8 +5,15 @@ namespace Wubble.Api.Monitoring;
 public sealed class MonitorRequest
 {
     [Required, StringLength(100, MinimumLength = 1)] public string Name { get; init; } = "";
-    [MaxLength(2000)] public string? Description { get; init; }
-    public bool EmailNotificationsEnabled { get; init; }
+    [MaxLength(2000)]
+    public string? Description
+    {
+        get; init;
+    }
+    public bool EmailNotificationsEnabled
+    {
+        get; init;
+    }
 }
 
 public sealed class CheckRequest : IValidatableObject
@@ -17,16 +24,25 @@ public sealed class CheckRequest : IValidatableObject
     [Range(60, 86400)] public int IntervalSeconds { get; init; } = 300;
     [Range(1, 30)] public int TimeoutSeconds { get; init; } = 10;
     [Range(100, 599)] public int ExpectedStatusCode { get; init; } = 200;
-    [MaxLength(2000)] public string? BodyContains { get; init; }
+    [MaxLength(2000)]
+    public string? BodyContains
+    {
+        get; init;
+    }
     [Range(1, 10)] public int FailureThreshold { get; init; } = 3;
     [Range(1, 10)] public int RecoveryThreshold { get; init; } = 1;
     public bool IsEnabled { get; init; } = true;
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (!TargetPolicy.TryParse(Url, out _))
+        {
             yield return new("Use a public HTTP(S) URL without credentials or a fragment, on port 80 or 443.", [nameof(Url)]);
+        }
+
         if (Method == "HEAD" && !string.IsNullOrEmpty(BodyContains))
+        {
             yield return new("HEAD has no response body.", [nameof(BodyContains)]);
+        }
     }
 }
 

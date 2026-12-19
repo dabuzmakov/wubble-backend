@@ -34,7 +34,11 @@ public sealed class MembersController(AppDbContext db, TimeProvider time) : Cont
         var visible = db.VisibleTo(ActorId).Where(m => m.Id == monitorId);
         var owner = await visible.Select(m => new MemberResponse(m.OwnerId, m.Owner.DisplayName ?? m.Owner.UserName!,
             MonitorRoles.Owner)).SingleOrDefaultAsync(ct);
-        if (owner is null) return NotFound();
+        if (owner is null)
+        {
+            return NotFound();
+        }
+
         var members = await visible.SelectMany(m => m.Members).OrderBy(m => m.UserId)
             .Select(m => new MemberResponse(m.UserId, m.User.DisplayName ?? m.User.UserName!, m.Role)).ToListAsync(ct);
         members.Insert(0, owner);
@@ -46,7 +50,11 @@ public sealed class MembersController(AppDbContext db, TimeProvider time) : Cont
     {
         var monitor = await db.LockMonitorAsync(monitorId, ct);
         var role = await db.RoleAsync(monitor, ActorId, ct);
-        if (role is null) return NotFound();
+        if (role is null)
+        {
+            return NotFound();
+        }
+
         return role == MonitorRoles.Owner ? null : Forbid();
     }
 
@@ -55,12 +63,21 @@ public sealed class MembersController(AppDbContext db, TimeProvider time) : Cont
     public async Task<ActionResult<InvitationResponse>> Invite(Guid monitorId, MemberRoleRequest request, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        if (await RequireOwnerAsync(monitorId, ct) is { } denied) return denied;
+        if (await RequireOwnerAsync(monitorId, ct) is { } denied)
+        {
+            return denied;
+        }
+
         var now = time.GetUtcNow();
         await db.MonitorInvitations.Where(i => i.MonitorId == monitorId && i.ExpiresAt <= now).ExecuteDeleteAsync(ct);
         var token = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-        var invite = new MonitorInvitation { MonitorId = monitorId, Role = request.Role, TokenHash = Hash(token),
-            ExpiresAt = now.AddDays(1) };
+        var invite = new MonitorInvitation
+        {
+            MonitorId = monitorId,
+            Role = request.Role,
+            TokenHash = Hash(token),
+            ExpiresAt = now.AddDays(1)
+        };
         db.MonitorInvitations.Add(invite);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -72,7 +89,11 @@ public sealed class MembersController(AppDbContext db, TimeProvider time) : Cont
     public async Task<IActionResult> Revoke(Guid monitorId, Guid id, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        if (await RequireOwnerAsync(monitorId, ct) is { } denied) return denied;
+        if (await RequireOwnerAsync(monitorId, ct) is { } denied)
+        {
+            return denied;
+        }
+
         var count = await db.MonitorInvitations.Where(i => i.MonitorId == monitorId && i.Id == id).ExecuteDeleteAsync(ct);
         await tx.CommitAsync(ct);
         return count == 0 ? NotFound() : NoContent();
@@ -84,13 +105,25 @@ public sealed class MembersController(AppDbContext db, TimeProvider time) : Cont
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var monitor = await db.LockMonitorAsync(monitorId, ct);
-        if (monitor is null) return NotFound();
+        if (monitor is null)
+        {
+            return NotFound();
+        }
+
         var hash = Hash(request.Token);
         var now = time.GetUtcNow();
         var invite = await db.MonitorInvitations.SingleOrDefaultAsync(i => i.MonitorId == monitorId
             && i.TokenHash == hash && i.ExpiresAt > now, ct);
-        if (invite is null) return NotFound();
-        if (await db.RoleAsync(monitor, ActorId, ct) is not null) return Conflict();
+        if (invite is null)
+        {
+            return NotFound();
+        }
+
+        if (await db.RoleAsync(monitor, ActorId, ct) is not null)
+        {
+            return Conflict();
+        }
+
         db.MonitorMembers.Add(new MonitorMember { MonitorId = monitorId, UserId = ActorId, Role = invite.Role });
         db.MonitorInvitations.Remove(invite);
         await db.SaveChangesAsync(ct);
@@ -103,10 +136,22 @@ public sealed class MembersController(AppDbContext db, TimeProvider time) : Cont
     public async Task<IActionResult> ChangeRole(Guid monitorId, Guid userId, MemberRoleRequest request, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        if (await RequireOwnerAsync(monitorId, ct) is { } denied) return denied;
-        if (userId == ActorId) return Conflict();
+        if (await RequireOwnerAsync(monitorId, ct) is { } denied)
+        {
+            return denied;
+        }
+
+        if (userId == ActorId)
+        {
+            return Conflict();
+        }
+
         var member = await db.MonitorMembers.FindAsync([monitorId, userId], ct);
-        if (member is null) return NotFound();
+        if (member is null)
+        {
+            return NotFound();
+        }
+
         member.Role = request.Role;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -120,9 +165,21 @@ public sealed class MembersController(AppDbContext db, TimeProvider time) : Cont
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var monitor = await db.LockMonitorAsync(monitorId, ct);
         var role = await db.RoleAsync(monitor, ActorId, ct);
-        if (role is null) return NotFound();
-        if (role != MonitorRoles.Owner && userId != ActorId) return Forbid();
-        if (userId == monitor!.OwnerId) return Conflict();
+        if (role is null)
+        {
+            return NotFound();
+        }
+
+        if (role != MonitorRoles.Owner && userId != ActorId)
+        {
+            return Forbid();
+        }
+
+        if (userId == monitor!.OwnerId)
+        {
+            return Conflict();
+        }
+
         var count = await db.MonitorMembers.Where(m => m.MonitorId == monitorId && m.UserId == userId).ExecuteDeleteAsync(ct);
         await tx.CommitAsync(ct);
         return count == 0 ? NotFound() : NoContent();

@@ -38,12 +38,20 @@ public sealed class MonitorsController(AppDbContext db, TimeProvider time) : Con
     [ProducesResponseType<MonitorResponse>(StatusCodes.Status201Created)]
     public async Task<ActionResult<MonitorResponse>> Create(MonitorRequest request, CancellationToken ct)
     {
-        var monitor = new Monitor { OwnerId = ActorId, Name = request.Name.Trim(),
-            Description = request.Description?.Trim(), EmailNotificationsEnabled = request.EmailNotificationsEnabled,
-            CreatedAt = time.GetUtcNow() };
+        var monitor = new Monitor
+        {
+            OwnerId = ActorId,
+            Name = request.Name.Trim(),
+            Description = request.Description?.Trim(),
+            EmailNotificationsEnabled = request.EmailNotificationsEnabled,
+            CreatedAt = time.GetUtcNow()
+        };
         db.Monitors.Add(monitor);
         await db.SaveChangesAsync(ct);
-        return CreatedAtAction(nameof(Get), new { id = monitor.Id }, monitor.ToResponse());
+        return CreatedAtAction(nameof(Get), new
+        {
+            id = monitor.Id
+        }, monitor.ToResponse());
     }
 
     [HttpPut("{id:guid}")]
@@ -51,10 +59,22 @@ public sealed class MonitorsController(AppDbContext db, TimeProvider time) : Con
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var monitor = await db.LockMonitorAsync(id, ct);
-        if (monitor is null) return NotFound();
+        if (monitor is null)
+        {
+            return NotFound();
+        }
+
         var role = await db.RoleAsync(monitor, ActorId, ct);
-        if (role is null) return NotFound();
-        if (role == MonitorRoles.Viewer) return Forbid();
+        if (role is null)
+        {
+            return NotFound();
+        }
+
+        if (role == MonitorRoles.Viewer)
+        {
+            return Forbid();
+        }
+
         monitor.Name = request.Name.Trim();
         monitor.Description = request.Description?.Trim();
         monitor.EmailNotificationsEnabled = request.EmailNotificationsEnabled;
@@ -70,10 +90,22 @@ public sealed class MonitorsController(AppDbContext db, TimeProvider time) : Con
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var monitor = await db.LockMonitorAsync(id, ct);
-        if (monitor is null) return NotFound();
+        if (monitor is null)
+        {
+            return NotFound();
+        }
+
         var role = await db.RoleAsync(monitor, ActorId, ct);
-        if (role is null) return NotFound();
-        if (role != MonitorRoles.Owner) return Forbid();
+        if (role is null)
+        {
+            return NotFound();
+        }
+
+        if (role != MonitorRoles.Owner)
+        {
+            return Forbid();
+        }
+
         var now = time.GetUtcNow();
         if (await db.Checks.AnyAsync(c => c.MonitorId == id && c.RunLeaseId != null && c.LeaseExpiresAt > now, ct))
         {
@@ -91,9 +123,17 @@ public sealed class MonitorsController(AppDbContext db, TimeProvider time) : Con
     public async Task<ActionResult<Page<IncidentResponse>>> Incidents(Guid id, bool? isOpen = null,
         [Range(1, 100000)] int page = 1, [Range(1, 100)] int pageSize = 20, CancellationToken ct = default)
     {
-        if (!await db.VisibleTo(ActorId).AnyAsync(m => m.Id == id, ct)) return NotFound();
+        if (!await db.VisibleTo(ActorId).AnyAsync(m => m.Id == id, ct))
+        {
+            return NotFound();
+        }
+
         var query = db.Incidents.AsNoTracking().Where(i => i.Check.MonitorId == id);
-        if (isOpen is not null) query = query.Where(i => (i.ClosedAt == null) == isOpen);
+        if (isOpen is not null)
+        {
+            query = query.Where(i => (i.ClosedAt == null) == isOpen);
+        }
+
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(i => i.OpenedAt).ThenBy(i => i.Id)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);

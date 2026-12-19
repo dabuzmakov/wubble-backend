@@ -31,7 +31,9 @@ var jwtOptionsBuilder = builder.Services.AddOptions<JwtOptions>()
         "Jwt:SigningKey must be at least 32 bytes. Set it via user-secrets or environment variables.");
 
 if (!isOpenApiGeneration)
+{
     jwtOptionsBuilder.ValidateOnStart();
+}
 
 var recaptchaOptionsBuilder = builder.Services
     .AddOptions<RecaptchaOptions>()
@@ -41,7 +43,9 @@ var recaptchaOptionsBuilder = builder.Services
         "Recaptcha:SecretKey is required.");
 
 if (!isOpenApiGeneration)
+{
     recaptchaOptionsBuilder.ValidateOnStart();
+}
 
 builder.Services.AddHttpClient<IRecaptchaVerifier, RecaptchaVerifier>();
 builder.Services.AddOptions<AuthOptions>().BindConfiguration(AuthOptions.Section);
@@ -90,9 +94,13 @@ builder.Services.AddOptions<DataProtectionTokenProviderOptions>()
 // Ключи в PostgreSQL: иначе после перезапуска контейнера все ссылки из писем станут недействительны.
 var dataProtection = builder.Services.AddDataProtection().SetApplicationName("Wubble");
 if (isOpenApiGeneration)
+{
     dataProtection.UseEphemeralDataProtectionProvider();
+}
 else
+{
     dataProtection.PersistKeysToDbContext<AppDbContext>();
+}
 
 // ---------- Аутентификация (JWT) ----------
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
@@ -166,7 +174,9 @@ builder.Services.AddTransient<IMailSender>(sp =>
     var emailOptions = sp.GetRequiredService<IOptions<EmailOptions>>().Value;
 
     if (!string.IsNullOrWhiteSpace(emailOptions.ApiKey))
+    {
         return sp.GetRequiredService<BrevoMailSender>();
+    }
 
     return ActivatorUtilities.CreateInstance<SmtpMailSender>(sp);
 });
@@ -226,7 +236,9 @@ builder.Services.AddProblemDetails(options =>
     {
         // Единый машиночитаемый код и для автоматических ошибок валидации [ApiController].
         if (context.ProblemDetails is ValidationProblemDetails)
+        {
             context.ProblemDetails.Extensions.TryAdd("code", "validation_error");
+        }
     });
 builder.Services.AddOpenApi(options =>
 {

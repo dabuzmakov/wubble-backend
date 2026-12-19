@@ -50,15 +50,23 @@ internal sealed class FakeExecutor : ICheckExecutor
     public ProbeResult Next { get; set; } = new(CheckOutcome.Up, 200, 12);
     public int Calls;
     public ConcurrentQueue<Guid> Executed { get; } = new();
-    public TaskCompletionSource? Started { get; set; }
-    public TaskCompletionSource? Release { get; set; }
+    public TaskCompletionSource? Started
+    {
+        get; set;
+    }
+    public TaskCompletionSource? Release
+    {
+        get; set;
+    }
     public async Task<ProbeResult> ExecuteAsync(Check check, CancellationToken ct)
     {
         Interlocked.Increment(ref Calls);
         Executed.Enqueue(check.Id);
         Started?.TrySetResult();
         if (Release is { } gate)
+        {
             await gate.Task.WaitAsync(ct);
+        }
 
         return Next;
     }
@@ -67,10 +75,17 @@ internal sealed class FakeExecutor : ICheckExecutor
 internal sealed class FakeMailSender : IMailSender
 {
     public ConcurrentQueue<OutgoingEmail> Sent { get; } = new();
-    public bool Fail { get; set; }
+    public bool Fail
+    {
+        get; set;
+    }
     public Task SendAsync(OutgoingEmail email, CancellationToken ct)
     {
-        if (Fail) throw new IOException("Simulated SMTP failure");
+        if (Fail)
+        {
+            throw new IOException("Simulated SMTP failure");
+        }
+
         Sent.Enqueue(email);
         return Task.CompletedTask;
     }

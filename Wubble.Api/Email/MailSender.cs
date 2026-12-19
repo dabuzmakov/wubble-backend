@@ -39,7 +39,9 @@ public sealed class SmtpMailSender(IOptions<EmailOptions> options) : IMailSender
         await client.ConnectAsync(_options.Host, _options.Port, _options.Security, ct);
 
         if (!string.IsNullOrEmpty(_options.Username))
+        {
             await client.AuthenticateAsync(_options.Username, _options.Password ?? "", ct);
+        }
 
         await client.SendAsync(message, ct);
         await client.DisconnectAsync(quit: true, ct);

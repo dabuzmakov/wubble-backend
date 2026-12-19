@@ -11,11 +11,18 @@ public sealed class MonitoringScheduler(IServiceScopeFactory scopes, IOptions<Mo
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!options.Value.SchedulerEnabled) return;
+        if (!options.Value.SchedulerEnabled)
+        {
+            return;
+        }
+
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(options.Value.PollIntervalSeconds));
         do
         {
-            try { await RunDueAsync(stoppingToken); }
+            try
+            {
+                await RunDueAsync(stoppingToken);
+            }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex) { logger.LogError(ex, "Monitoring scheduler iteration failed"); }
         } while (await timer.WaitForNextTickAsync(stoppingToken));
@@ -33,7 +40,8 @@ public sealed class MonitoringScheduler(IServiceScopeFactory scopes, IOptions<Mo
             .Select(c => new { c.MonitorId, c.Id }).ToListAsync(ct);
         await Parallel.ForEachAsync(due, new ParallelOptions
         {
-            MaxDegreeOfParallelism = options.Value.MaxConcurrentRuns, CancellationToken = ct,
+            MaxDegreeOfParallelism = options.Value.MaxConcurrentRuns,
+            CancellationToken = ct,
         }, async (item, token) =>
         {
             using var runScope = scopes.CreateScope();
@@ -56,7 +64,10 @@ public sealed class IncidentNotificationWorker(IServiceScopeFactory scopes, Time
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
         do
         {
-            try { await SendPendingAsync(stoppingToken); }
+            try
+            {
+                await SendPendingAsync(stoppingToken);
+            }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex) { logger.LogError(ex, "Incident notification iteration failed"); }
         } while (await timer.WaitForNextTickAsync(stoppingToken));
@@ -82,7 +93,11 @@ public sealed class IncidentNotificationWorker(IServiceScopeFactory scopes, Time
                 ORDER BY "CreatedAt", "IsRecovery" LIMIT 1 FOR UPDATE SKIP LOCKED
                 """).ToListAsync(ct);
             var message = pending.SingleOrDefault();
-            if (message is null) return;
+            if (message is null)
+            {
+                return;
+            }
+
             var monitor = await db.Monitors.Include(m => m.Owner).SingleOrDefaultAsync(m => m.Id == message.MonitorId, ct);
             var incident = await db.Incidents.Include(i => i.Check).SingleOrDefaultAsync(i => i.Id == message.IncidentId, ct);
             if (monitor is null || incident is null || !monitor.EmailNotificationsEnabled || !monitor.Owner.EmailConfirmed)
