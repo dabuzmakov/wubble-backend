@@ -15,6 +15,7 @@ using Wubble.Api.OpenApi;
 using Wubble.Api.Users;
 using System.Reflection;
 using Wubble.Api.Monitoring;
+using Wubble.Api.AI;
 
 var builder = WebApplication.CreateBuilder(args);
 var port = Environment.GetEnvironmentVariable("PORT") ?? "10000";
@@ -53,6 +54,7 @@ builder.Services.AddOptions<CorsSettings>().BindConfiguration(CorsSettings.Secti
 builder.Services.AddOptions<EmailOptions>().BindConfiguration(EmailOptions.Section);
 
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddWubbleAi();
 
 // ---------- База данных ----------
 builder.Services.AddDbContext<AppDbContext>(options =>
@@ -215,6 +217,23 @@ builder.Services.AddCors(options =>
 // За reverse proxy нужно настроить ForwardedHeaders, иначе все запросы будут с IP прокси.
 builder.Services.AddRateLimiter(options =>
 {
+    options.AddPolicy("ai-chat", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirst(AuthClaims.UserId)?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = context.RequestServices.GetRequiredService<IOptions<AiOptions>>().Value.RequestsPerMinute,
+            Window = TimeSpan.FromMinutes(1), QueueLimit = 0
+        }));
+    options.OnRejected = async (context, ct) =>
+    {
+        if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute>()?.PolicyName == "ai-chat")
+        {
+            context.HttpContext.Response.Headers.RetryAfter = "60";
+            await Results.Problem(statusCode: 429, title: "Слишком много запросов к AI. Попробуйте позже.",
+                extensions: new Dictionary<string, object?> { ["code"] = "ai_rate_limit" })
+                .ExecuteAsync(context.HttpContext);
+        }
+    };
     options.AddPolicy("monitoring-run", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirst(AuthClaims.UserId)?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));

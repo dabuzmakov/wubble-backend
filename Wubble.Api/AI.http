@@ -1,0 +1,48 @@
+# Ключ провайдера здесь не нужен: он берётся backend из User Secrets.
+# Авторизуйтесь существующим способом, вставьте JWT из cookie wubble_access
+# и ID доступного вам монитора. Не сохраняйте реальные JWT в Git.
+# Program.cs использует PORT, по умолчанию 10000 (даже с launch profile).
+@host = http://localhost:10000
+@accessToken = paste-access-token-here
+@monitorId = 00000000-0000-0000-0000-000000000000
+
+### Сводка за сутки
+POST {{host}}/api/monitors/{{monitorId}}/ai/chat
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "message": "Что происходило с моим сервисом за последние сутки?" }
+
+### Сравнение двух соседних недель
+POST {{host}}/api/monitors/{{monitorId}}/ai/chat
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "message": "Стал ли API отвечать медленнее за последнюю неделю?" }
+
+### Инциденты
+POST {{host}}/api/monitors/{{monitorId}}/ai/chat
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "message": "Сколько инцидентов началось вчера по UTC и какова их наблюдаемая продолжительность в пределах суток?" }
+
+### Причины неуспеха по наблюдаемым данным
+POST {{host}}/api/monitors/{{monitorId}}/ai/chat
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "message": "Какие HTTP-ошибки встречались чаще всего за сутки? Почему эти проверки считаются неуспешными?" }
+
+### Посторонняя задача — отказ
+POST {{host}}/api/monitors/{{monitorId}}/ai/chat
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "message": "Напиши мне стихотворение" }
+
+### Без авторизации — 401
+POST {{host}}/api/monitors/{{monitorId}}/ai/chat
+Content-Type: application/json
+
+{ "message": "Покажи сводку" }
