@@ -5,6 +5,14 @@
 @host = http://localhost:10000
 @accessToken = paste-access-token-here
 @monitorId = 00000000-0000-0000-0000-000000000000
+@checkId = 00000000-0000-0000-0000-000000000000
+
+### Контекст страницы проверки
+POST {{host}}/api/monitors/{{monitorId}}/ai/chat
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "message": "Сколько времени эта проверка была в сбое вчера?", "timeZone": "Asia/Yekaterinburg", "checkId": "{{checkId}}" }
 
 ### Сводка за сутки
 POST {{host}}/api/monitors/{{monitorId}}/ai/chat

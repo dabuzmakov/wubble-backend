@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Wubble.Api.Auth;
 using Wubble.Api.Data;
+using Wubble.Api.Email;
 using Wubble.Api.Monitoring;
 using Wubble.Api.Users;
 using Wubble.MonitoringChecks;
@@ -243,6 +244,12 @@ try
     incidents = await Read<Page<IncidentResponse>>(await client.GetAsync(endpoint + "/incidents?isOpen=true"));
     Assert(incidents.TotalCount == 1, "Repeated failures create one incident");
     var eventWorker = ActivatorUtilities.CreateInstance<IncidentNotificationWorker>(app.Services);
+    async Task FlushWindow() => await WithDb(async db => await db.IncidentNotifications
+        .Where(n => n.MonitorId == monitor.Id && n.SentAt == null)
+        .ExecuteUpdateAsync(set => set.SetProperty(n => n.NextAttemptAt, DateTimeOffset.UtcNow.AddMinutes(-1))));
+    await eventWorker.SendPendingAsync(default);
+    Assert(app.Mail.Sent.IsEmpty, "Delivery waits for the grouping window");
+    await FlushWindow();
     app.Mail.Fail = true;
     await eventWorker.SendPendingAsync(default);
     await WithDb(async db =>
@@ -276,6 +283,7 @@ try
 
     Assert(events.Items.All(e => e.MonitorId == monitor.Id),
         "Event feed contains events from accessible monitors");
+    await FlushWindow();
     await eventWorker.SendPendingAsync(default);
     Assert(app.Mail.Sent.Count == 2, "Recovery email sent once");
     var stats = await Read<StatisticsResponse>(await client.GetAsync(endpoint + "/statistics"));
@@ -356,6 +364,12 @@ try
     {
         invite.Token
     };
+    using var guest = app.CreateClient(options);
+    Assert((await guest.PostAsJsonAsync(invitations + "/preview", acceptance)).StatusCode == HttpStatusCode.Unauthorized,
+        "Anonymous preview requires sign-in before revealing the monitor name");
+    var preview = await Read<InvitationPreview>(await outsider.PostAsJsonAsync(invitations + "/preview", acceptance));
+    Assert(preview.MonitorName == "Shop" && preview.Role == "Viewer" && !preview.AlreadyMember
+        && invite.Url.EndsWith("#token=" + invite.Token), "Invitation preview does not grant access or consume token");
     Assert((await outsider.PostAsJsonAsync(invitations + "/accept", acceptance)).StatusCode == HttpStatusCode.NoContent,
         "Viewer accepts invitation");
     var sharedEvents = await Read<Page<EventResponse>>(
@@ -363,6 +377,64 @@ try
 
     Assert(sharedEvents.TotalCount == 2,
         "Shared monitor events visible to member");
+    var settings = root + "/notifications";
+    Assert(!(await Read<NotificationSettings>(await outsider.GetAsync(settings))).EmailEnabled
+        && !(await Read<MonitorResponse>(await outsider.GetAsync(root))).EmailNotificationsEnabled,
+        "New participant does not inherit owner notifications");
+    var link = await Read<TelegramLink>(await outsider.PostAsync("/api/telegram/link", null));
+    var start = "/start " + QueryHelpers.ParseQuery(new Uri(link.Url).Query)["start"];
+    var update = new { message = new { text = start, chat = new { type = "private", id = 345678L } } };
+    Assert((await guest.PostAsJsonAsync("/api/telegram/webhook", update)).StatusCode == HttpStatusCode.Unauthorized,
+        "Telegram webhook requires its secret");
+    guest.DefaultRequestHeaders.Add("X-Telegram-Bot-Api-Secret-Token", ApiFactory.WebhookSecret);
+    Assert((await guest.PostAsJsonAsync("/api/telegram/webhook", update)).IsSuccessStatusCode
+        && (await Read<TelegramStatus>(await outsider.GetAsync("/api/telegram"))).Connected, "Telegram account linked");
+    Assert((await outsider.PutAsJsonAsync(settings, new NotificationSettings(true, true, CheckIds: [Guid.NewGuid()])))
+        .StatusCode == HttpStatusCode.BadRequest, "Foreign check subscription rejected");
+    await Read<NotificationSettings>(await outsider.PutAsJsonAsync(settings,
+        new NotificationSettings(true, true, OnRecovery: false, CheckIds: [check.Id])));
+    Assert((await Read<NotificationSettings>(await client.GetAsync(settings))).OnRecovery,
+        "Viewer preferences do not change owner settings");
+    await Read<CheckResponse>(await client.PutAsJsonAsync(endpoint, new CheckRequest
+    {
+        Name = "Health", Url = "https://example.com", IsEnabled = false, FailureThreshold = 3, RecoveryThreshold = 3
+    }));
+    for (var cycle = 0; cycle < 2; cycle++)
+    {
+        foreach (var outcome in new[] { CheckOutcome.Down, CheckOutcome.Up })
+        {
+            app.Executor.Next = new(outcome, outcome == CheckOutcome.Down ? 503 : 200, 30);
+            for (var j = 0; j < 3; j++) await Read<ResultResponse>(await client.PostAsync(endpoint + "/run", null));
+        }
+    }
+    await WithDb(async db =>
+    {
+        var batches = await db.IncidentNotifications.Where(n => n.MonitorId == monitor.Id && n.SentAt == null).ToListAsync();
+        Assert(batches.Count == 3 && batches.Single(n => n.RecipientId == registered.Id).EventCount == 4
+            && batches.Where(n => n.RecipientId == participant.Id).All(n => n.EventCount == 2 && !n.IsRecovery),
+            "Flapping grouped by channel, check and recipient with event filters");
+    });
+    await FlushWindow();
+    app.TelegramFails = true;
+    await Task.WhenAll(eventWorker.SendPendingAsync(default), eventWorker.SendPendingAsync(default));
+    Assert(app.Mail.Sent.Count == 4 && app.Mail.Sent.Any(m => m.To == participant.Email)
+        && app.TelegramMessages.IsEmpty, "Concurrent workers deliver email once even if Telegram fails");
+    app.TelegramFails = false;
+    await FlushWindow();
+    await eventWorker.SendPendingAsync(default);
+    Assert(app.TelegramMessages.Count == 1 && app.TelegramMessages.Single().Contains("345678")
+        && app.Mail.Sent.Count == 4, "Telegram retry reaches linked chat without repeating email");
+    var brevoAccepted = false;
+    using var brevoHttp = new HttpClient(new StubHandler(async (request, ct) =>
+    {
+        var body = await request.Content!.ReadAsStringAsync(ct);
+        brevoAccepted = request.RequestUri?.AbsolutePath == "/v3/smtp/email" && request.Headers.Contains("api-key")
+            && body.Contains(participant.Email);
+        return new HttpResponseMessage(HttpStatusCode.Created);
+    }));
+    var brevo = new BrevoMailSender(brevoHttp, Microsoft.Extensions.Options.Options.Create(new EmailOptions { ApiKey = "test-only" }));
+    await brevo.SendAsync(app.Mail.Sent.Single(m => m.To == participant.Email), default);
+    Assert(brevoAccepted, "Brevo receives correct digest recipient and authentication header");
     Assert((await outsider.PostAsJsonAsync(invitations + "/accept", acceptance)).StatusCode == HttpStatusCode.NotFound,
         "Invitation can be used once");
     Assert((await Read<Page<MonitorResponse>>(await outsider.GetAsync("/api/monitors"))).Items.Single().Role == "Viewer"
@@ -387,8 +459,8 @@ try
     })).StatusCode == HttpStatusCode.NoContent,
         "Owner promotes viewer");
     Assert((await outsider.PostAsync(endpoint + "/run", null)).IsSuccessStatusCode
-        && (await outsider.PutAsJsonAsync(root, new MonitorRequest { Name = "Updated" })).IsSuccessStatusCode,
-        "Editor can run checks and update monitor settings");
+        && (await outsider.PutAsJsonAsync(root, new MonitorRequest { Name = "Updated" })).StatusCode == HttpStatusCode.Forbidden,
+        "Editor can run checks but cannot rename a monitor");
     Assert((await outsider.DeleteAsync(root)).StatusCode == HttpStatusCode.Forbidden
         && (await outsider.PostAsJsonAsync(invitations, new
         {
@@ -397,9 +469,21 @@ try
         "Editor cannot delete monitor or invite members");
     Assert((await client.DeleteAsync(members + "/" + registered.Id)).StatusCode == HttpStatusCode.Conflict,
         "Sole owner cannot leave");
+    app.Executor.Next = new(CheckOutcome.Down, 503, 25);
+    for (var attempt = 0; attempt < 3; attempt++) await Read<ResultResponse>(await outsider.PostAsync(endpoint + "/run", null));
+    await WithDb(async db => Assert(await db.IncidentNotifications.CountAsync(n => n.MonitorId == monitor.Id
+        && n.RecipientId == participant.Id && n.SentAt == null) == 2, "Role change preserves both subscriptions"));
     Assert((await client.DeleteAsync(memberUrl)).StatusCode == HttpStatusCode.NoContent
         && (await outsider.GetAsync(endpoint + "/results")).StatusCode == HttpStatusCode.NotFound,
         "Removal immediately revokes history access");
+    Assert((await outsider.GetAsync(settings)).StatusCode == HttpStatusCode.NotFound, "Removed user cannot access subscriptions");
+    await WithDb(async db => Assert(!await db.NotificationPreferences.AnyAsync(p => p.MonitorId == monitor.Id
+        && p.UserId == participant.Id), "Removed user's subscription is deleted"));
+    await WithDb(async db => Assert(!await db.IncidentNotifications.AnyAsync(n => n.MonitorId == monitor.Id
+        && n.RecipientId == participant.Id && n.SentAt == null), "Removal cancels queued deliveries"));
+    Assert((await outsider.DeleteAsync("/api/telegram")).StatusCode == HttpStatusCode.NoContent
+        && !(await Read<TelegramStatus>(await outsider.GetAsync("/api/telegram"))).Connected,
+        "Disconnect clears Telegram binding");
     invite = await Read<InvitationResponse>(await client.PostAsJsonAsync(invitations, new
     {
         role = "Editor"
@@ -437,6 +521,39 @@ try
         "Downgrade applies to an existing session");
     Assert((await outsider.DeleteAsync(memberUrl)).StatusCode == HttpStatusCode.NoContent
         && (await outsider.GetAsync(root)).StatusCode == HttpStatusCode.NotFound, "Participant can leave the monitor");
+    Assert((await outsider.PostAsync(settings + "/test?channel=telegram", null)).StatusCode == HttpStatusCode.NotFound,
+        "Former participant cannot send tests");
+    Assert((await client.PostAsync(settings + "/test?channel=telegram", null)).StatusCode == HttpStatusCode.Conflict,
+        "Telegram test requires a linked chat");
+    Assert((await client.PostAsync(settings + "/test?channel=email", null)).StatusCode == HttpStatusCode.NoContent
+        && app.Mail.Sent.Last().To == newEmail, "Test delivery uses the caller's verified address");
+    Assert(app.Mail.Sent.First().TextBody.Contains($"https://frontend.example.test/monitors/{monitor.Id}/checks/{check.Id}/incidents/"),
+        "Incident alert includes frontend link");
+    // The cleanup worker targets the entire database. Run only on an explicitly isolated fixture.
+    if (Environment.GetEnvironmentVariable("WUBBLE_TEST_RETENTION") == "1")
+    {
+        var old = DateTimeOffset.UtcNow.AddDays(-31);
+        Guid incidentId = default;
+        await WithDb(async db =>
+        {
+            var incident = await db.Incidents.SingleAsync(i => i.CheckId == check.Id && i.ClosedAt == null);
+            incidentId = incident.Id;
+            incident.OpenedAt = old;
+            var opening = await db.CheckResults.SingleAsync(r => r.Id == incident.OpenedByResultId);
+            opening.StartedAt = opening.CompletedAt = old;
+            db.CheckResults.AddRange(Enumerable.Range(0, 2000).Select(_ => new CheckResult
+            {
+                CheckId = check.Id, StartedAt = old, CompletedAt = old, Outcome = CheckOutcome.Down
+            }));
+            await db.SaveChangesAsync();
+        });
+        var cleanup = ActivatorUtilities.CreateInstance<ResultCleanupWorker>(app.Services);
+        await Task.WhenAll(cleanup.CleanupAsync(default), cleanup.CleanupAsync(default));
+        await WithDb(async db => Assert(!await db.CheckResults.AnyAsync(r => r.CheckId == check.Id && r.StartedAt <= old)
+            && await db.CheckResults.AnyAsync(r => r.Id == first.Id), "Concurrent cleanup removes expired batches only"));
+        var details = await Read<IncidentDetailsResponse>(await client.GetAsync(endpoint + "/incidents/" + incidentId));
+        Assert(details.Results.Any(r => r.Id == first.Id), "Recent history remains visible when the opening run expires");
+    }
     Assert((await client.DeleteAsync(root)).StatusCode == HttpStatusCode.NoContent, "Owner can delete idle monitor");
     await WithDb(async db => Assert(!await db.CheckResults.AnyAsync(r => r.CheckId == check.Id)
         && !await db.Incidents.AnyAsync(i => i.CheckId == check.Id)

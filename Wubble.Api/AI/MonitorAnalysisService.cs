@@ -6,7 +6,7 @@ using Wubble.Api.Monitoring;
 namespace Wubble.Api.AI;
 
 // No LLM dependency. Actor and monitor IDs are supplied only by trusted backend code.
-public sealed class MonitorAnalysisService(AppDbContext db, IOptions<AiOptions> options, TimeProvider time)
+public sealed partial class MonitorAnalysisService(AppDbContext db, IOptions<AiOptions> options, TimeProvider time)
 {
     private readonly AiOptions limits = options.Value;
     private static readonly RunStatistics Empty = new(0, 0, 0, 0, null, 0, null, null, null);
@@ -104,12 +104,17 @@ public sealed class MonitorAnalysisService(AppDbContext db, IOptions<AiOptions> 
     }
 
     public async Task<IncidentsReport> GetIncidents(Guid monitorId, Guid actorId,
-        DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+        DateTimeOffset from, DateTimeOffset to, CancellationToken ct, Guid? checkId = null)
     {
         var period = ValidatePeriod(from, to);
         await EnsureAccess(monitorId, actorId, ct);
         var now = time.GetUtcNow();
         var query = Incidents(monitorId, period);
+        if (checkId.HasValue)
+        {
+            await CheckName(monitorId, checkId.Value, ct);
+            query = query.Where(i => i.CheckId == checkId);
+        }
         var total = await query.CountAsync(ct);
         var opened = await query.CountAsync(i => i.OpenedAt >= period.From, ct);
         var rows = await query.OrderByDescending(i => i.OpenedAt).ThenBy(i => i.Id).Take(limits.MaxIncidents)

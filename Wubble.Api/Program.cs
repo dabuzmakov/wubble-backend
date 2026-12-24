@@ -166,10 +166,15 @@ builder.Services.AddSingleton<OriginGuard>();
 
 // ---------- Мониторинг ----------
 builder.Services.AddOptions<MonitoringOptions>().BindConfiguration("Monitoring")
+    .Validate(o => o.NotificationWindowMinutes is >= 1 and <= 60)
     .Validate(o => o.MaxConcurrentRuns is >= 1 and <= 50 && o.PollIntervalSeconds is >= 1 and <= 60,
         "Monitoring: MaxConcurrentRuns must be 1..50; PollIntervalSeconds must be 1..60.")
     .ValidateOnStart();
 builder.Services.AddHttpClient<BrevoMailSender>();
+builder.Services.Configure<TelegramOptions>(builder.Configuration.GetSection("Telegram"));
+builder.Services.AddHttpClient<TelegramSender>().RemoveAllLoggers()
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddScoped<NotificationQueue>();
 
 builder.Services.AddTransient<IMailSender>(sp =>
 {
@@ -200,6 +205,7 @@ if (!isOpenApiGeneration)
 {
     builder.Services.AddHostedService<MonitoringScheduler>();
     builder.Services.AddHostedService<IncidentNotificationWorker>();
+    builder.Services.AddHostedService<ResultCleanupWorker>();
 }
 
 // ---------- CORS ----------
@@ -234,6 +240,9 @@ builder.Services.AddRateLimiter(options =>
                 .ExecuteAsync(context.HttpContext);
         }
     };
+    options.AddPolicy("notification-test", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirst(AuthClaims.UserId)?.Value ?? "anonymous",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 3, Window = TimeSpan.FromMinutes(1) }));
     options.AddPolicy("monitoring-run", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirst(AuthClaims.UserId)?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));

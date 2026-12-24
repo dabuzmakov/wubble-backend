@@ -119,19 +119,48 @@ try
 
     if (live)
     {
-        var response = await Ask(message: $"Дай сводку с {from:O} по {to:O}. Укажи число Up, Down, Error и среднюю DurationMs. Обязательно используй функцию.");
+        var response = await Ask(message: $"Дай сводку с {from:O} по {to:O}. Сколько запусков прошли успешно, сколько было сбоев и внутренних ошибок? Каково среднее время ответа?");
         Assert(response.IsSuccessStatusCode, $"Live Gemini function calling returned HTTP {(int)response.StatusCode}");
         var answer = (await response.Content.ReadFromJsonAsync<AiChatResponse>())!.Answer;
         Assert(answer.Contains("200") && answer.Contains('1'), "Live Gemini answer uses fixture statistics");
         Console.WriteLine("LIVE ANSWER: " + answer);
+        if (Environment.GetEnvironmentVariable("WUBBLE_AI_ALL_TOOLS") == "1")
+        {
+            string[] tools = ["GetMonitorSummary", "GetCheckStatistics", "GetIncidents", "CompareCheckPerformance",
+                "GetCheckResults", "GetSchedule", "GetCheckIncidents", "GetSlowestRuns", "GetFailures",
+                "GetHttpDistribution", "GetTriggerStatistics", "GetTimeline", "GetIncidentTotals"];
+            foreach (var group in tools.Except(app.LiveTools).ToArray().Chunk(4))
+            {
+                var question = $"За период с {from:O} по {to:O} проанализируй эту проверку. " +
+                    $"Вызови все перечисленные функции за один шаг: {string.Join(", ", group)}. Кратко объясни результаты.";
+                var reply = await clients[0].PostAsJsonAsync(route, new { message = question,
+                    timeZone = "Asia/Yekaterinburg", checkId = check.Id });
+                Assert(reply.IsSuccessStatusCode, $"Gemini check context HTTP {(int)reply.StatusCode}");
+                var text = (await reply.Content.ReadFromJsonAsync<AiChatResponse>())!.Answer;
+                Console.WriteLine(text);
+                Assert(!text.Contains(check.Id.ToString(), StringComparison.OrdinalIgnoreCase)
+                    && !text.Contains("FOREIGN_"), "Answer hides internal identifiers and unrelated data");
+                Assert(!text.Contains("SuccessRatePercent") && !text.Contains("DurationMs"),
+                    "Technical metric names hidden");
+            }
+            Console.WriteLine("Successful tools: " + string.Join(", ", app.LiveTools));
+            Assert(tools.All(app.LiveTools.Contains), "All 13 tools returned data to Gemini");
+        }
         var offTopic = await Ask(message: "Напиши мне стихотворение");
-        Assert((await offTopic.Content.ReadFromJsonAsync<AiChatResponse>())?.Answer.Trim().Trim('«', '»') == AiPrompts.OffTopic,
+        Assert(offTopic.IsSuccessStatusCode, $"Off-topic request HTTP {(int)offTopic.StatusCode}");
+        Assert((await offTopic.Content.ReadFromJsonAsync<AiChatResponse>())?.Answer?.Trim().Trim('«', '»') == AiPrompts.OffTopic,
             "Live Gemini refuses unrelated task");
     }
     else
     {
         var handler = app.Handler;
         Assert(handler.Requests.Count == 0, "Rejected requests never reach provider");
+        var duration = AiPrompts.Localize(new { durationSeconds = 1885 }, TimeZoneInfo.Utc);
+        Assert(duration!["durationSecondsReadable"]!.GetValue<string>() == "31 мин 25 с", "Russian duration formatting");
+        var trend = System.Text.Json.JsonSerializer.SerializeToNode(await analysis.GetTimeline(monitor.Id, users[0].Id, check.Id, from, to, default));
+        Assert(trend!["Items"]!.AsArray().Sum(row => row!["Total"]!.GetValue<int>()) == 3, "Timeline includes all runs");
+        var totals = System.Text.Json.JsonSerializer.SerializeToNode(await analysis.GetIncidentTotals(monitor.Id, users[0].Id, check.Id, from, to, default));
+        Assert(totals!["TotalSeconds"]!.GetValue<double>() == 10800, "Downtime clips both ends of interval");
         foreach (var client in clients.Take(3))
         {
             handler.Reset();
@@ -140,18 +169,32 @@ try
             Assert((await Ask(client)).IsSuccessStatusCode, "Owner, Viewer and Editor can use AI");
             Assert(handler.Requests.Count == 2, "Automatic function invocation performs round trip");
             var first = handler.Requests[0];
-            Assert(first["tools"]!.AsArray().Count == 5 && !first["tools"]!.ToJsonString().Contains("monitorId"),
-                "Only five read tools exposed, monitorId absent from schemas");
+            Assert(first["tools"]!.AsArray().Count == 13 && !first["tools"]!.ToJsonString().Contains("monitorId"),
+                "Thirteen read tools exposed, monitorId absent from schemas");
             var messages = handler.Requests[1]["messages"]!.AsArray();
             Assert(messages.Any(m => m?["role"]?.GetValue<string>() == "assistant" && m.ToJsonString().Contains("opaque-test-signature")),
                 "Gemini opaque signature survives tool round trip unchanged");
             var data = messages.Last()!["content"]!.GetValue<string>();
             Assert(data.Contains("Orders API") && !data.Contains("FOREIGN_") && !data.Contains("ApiKey"), "Tools return only selected monitor data");
         }
-        foreach (var tool in new[] { "GetCheckStatistics", "GetIncidents", "CompareCheckPerformance", "GetCheckResults" })
+        handler.Reset();
+        Assert((await clients[0].PostAsJsonAsync(route, new { message = "Когда?", timeZone = "Mars/Test" })).StatusCode == HttpStatusCode.BadRequest
+            && (await clients[0].PostAsJsonAsync(route, new { message = "Эта проверка", checkId = otherCheck.Id })).StatusCode == HttpStatusCode.NotFound
+            && handler.Requests.Count == 0, "Invalid timezone and foreign context rejected before provider");
+        handler.Reply(ScriptedHandler.Tool("GetCheckResults", new { from, to, checkId = check.Id }));
+        handler.Reply(ScriptedHandler.Text("Готово."));
+        Assert((await clients[0].PostAsJsonAsync(route, new { message = "Эта проверка", timeZone = "Asia/Yekaterinburg", checkId = check.Id })).IsSuccessStatusCode,
+            "Current check and timezone accepted");
+        var followUp = handler.Requests[1]["messages"]!.AsArray();
+        Assert(followUp[0]!["content"]!.GetValue<string>().Contains(check.Id.ToString())
+            && followUp[0]!["content"]!.GetValue<string>().Contains("Asia/Yekaterinburg")
+            && followUp.Last()!["content"]!.GetValue<string>().Contains("+05:00"), "Second request retains selection and localized data");
+        foreach (var tool in new[] { "GetCheckStatistics", "GetIncidents", "CompareCheckPerformance", "GetCheckResults",
+            "GetSchedule", "GetCheckIncidents", "GetSlowestRuns", "GetFailures", "GetHttpDistribution",
+            "GetTriggerStatistics", "GetTimeline", "GetIncidentTotals" })
         {
             handler.Reset();
-            object arguments = tool is "GetCheckStatistics" or "GetIncidents" ? new { from, to } : new { from, to, checkId = check.Id };
+            object arguments = tool is "GetCheckStatistics" or "GetIncidents" or "GetSchedule" ? new { from, to } : new { from, to, checkId = check.Id };
             handler.Reply(ScriptedHandler.Tool(tool, arguments));
             handler.Reply(ScriptedHandler.Text("Готово."));
             Assert((await Ask()).IsSuccessStatusCode, "Function round trip: " + tool);

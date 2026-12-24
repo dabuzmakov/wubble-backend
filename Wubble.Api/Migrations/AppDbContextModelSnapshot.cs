@@ -17,7 +17,7 @@ namespace Wubble.Api.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -268,6 +268,8 @@ namespace Wubble.Api.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("StartedAt");
+
                     b.HasIndex("CheckId", "StartedAt");
 
                     b.ToTable("CheckResults", (string)null);
@@ -322,8 +324,14 @@ namespace Wubble.Api.Migrations
                     b.Property<int>("Attempts")
                         .HasColumnType("integer");
 
+                    b.Property<Guid>("CheckId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("EventCount")
+                        .HasColumnType("integer");
 
                     b.Property<Guid>("IncidentId")
                         .HasColumnType("uuid");
@@ -331,23 +339,32 @@ namespace Wubble.Api.Migrations
                     b.Property<bool>("IsRecovery")
                         .HasColumnType("boolean");
 
+                    b.Property<DateTimeOffset>("LastEventAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("MonitorId")
                         .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid>("RecipientId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset?>("SentAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Telegram")
+                        .HasColumnType("boolean");
 
                     b.HasKey("Id");
 
                     b.HasIndex("MonitorId");
 
-                    b.HasIndex("IncidentId", "IsRecovery")
-                        .IsUnique();
-
                     b.HasIndex("SentAt", "NextAttemptAt");
+
+                    b.HasIndex("CheckId", "RecipientId", "Telegram")
+                        .HasFilter("\"SentAt\" IS NULL");
 
                     b.ToTable("IncidentNotifications", (string)null);
                 });
@@ -403,6 +420,9 @@ namespace Wubble.Api.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTimeOffset?>("UsedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
                     b.HasIndex("MonitorId");
@@ -427,6 +447,61 @@ namespace Wubble.Api.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("MonitorMembers");
+                });
+
+            modelBuilder.Entity("Wubble.Api.Monitoring.NotificationPreference", b =>
+                {
+                    b.Property<Guid>("MonitorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.PrimitiveCollection<Guid[]>("CheckIds")
+                        .HasColumnType("uuid[]");
+
+                    b.Property<bool>("EmailEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("OnFailure")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("OnRecovery")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("TelegramEnabled")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("MonitorId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("NotificationPreferences");
+                });
+
+            modelBuilder.Entity("Wubble.Api.Monitoring.TelegramAccount", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long?>("ChatId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LinkHash")
+                        .HasColumnType("text");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("ChatId")
+                        .IsUnique();
+
+                    b.HasIndex("LinkHash")
+                        .IsUnique();
+
+                    b.ToTable("TelegramAccounts");
                 });
 
             modelBuilder.Entity("Wubble.Api.Users.User", b =>
@@ -636,6 +711,30 @@ namespace Wubble.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Wubble.Api.Monitoring.NotificationPreference", b =>
+                {
+                    b.HasOne("Wubble.Api.Monitoring.Monitor", null)
+                        .WithMany()
+                        .HasForeignKey("MonitorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Wubble.Api.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Wubble.Api.Monitoring.TelegramAccount", b =>
+                {
+                    b.HasOne("Wubble.Api.Users.User", null)
+                        .WithOne()
+                        .HasForeignKey("Wubble.Api.Monitoring.TelegramAccount", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Wubble.Api.Users.UserAvatar", b =>

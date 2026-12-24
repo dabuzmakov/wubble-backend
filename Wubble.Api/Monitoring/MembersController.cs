@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Wubble.Api.Auth;
 using Wubble.Api.Data;
 
@@ -20,11 +21,12 @@ public sealed class AcceptInvitationRequest
     [Required, StringLength(43, MinimumLength = 43)] public string Token { get; init; } = "";
 }
 
-public sealed record InvitationResponse(Guid Id, Guid MonitorId, string Role, DateTimeOffset ExpiresAt, string Token);
+public sealed record InvitationResponse(Guid Id, Guid MonitorId, string Role, DateTimeOffset ExpiresAt, string Token, string Url);
+public sealed record InvitationPreview(string MonitorName, string Role, DateTimeOffset ExpiresAt, bool AlreadyMember);
 public sealed record MemberResponse(Guid UserId, string DisplayName, string Role);
 
 [ApiController, Authorize, Route("api/monitors/{monitorId:guid}")]
-public sealed class MembersController(AppDbContext db, TimeProvider time) : ControllerBase
+public sealed class MembersController(AppDbContext db, TimeProvider time, IOptions<AuthOptions> auth) : ControllerBase
 {
     private Guid ActorId => Guid.Parse(User.FindFirst(AuthClaims.UserId)!.Value);
 
@@ -69,7 +71,7 @@ public sealed class MembersController(AppDbContext db, TimeProvider time) : Cont
         }
 
         var now = time.GetUtcNow();
-        await db.MonitorInvitations.Where(i => i.MonitorId == monitorId && i.ExpiresAt <= now).ExecuteDeleteAsync(ct);
+        await db.MonitorInvitations.Where(i => i.MonitorId == monitorId && i.ExpiresAt <= now.AddDays(-7)).ExecuteDeleteAsync(ct);
         var token = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var invite = new MonitorInvitation
         {
@@ -81,7 +83,29 @@ public sealed class MembersController(AppDbContext db, TimeProvider time) : Cont
         db.MonitorInvitations.Add(invite);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return new InvitationResponse(invite.Id, monitorId, invite.Role, invite.ExpiresAt, token);
+        var url = $"{auth.Value.FrontendBaseUrl.TrimEnd('/')}/invite/{monitorId}#token={token}";
+        return new InvitationResponse(invite.Id, monitorId, invite.Role, invite.ExpiresAt, token, url);
+    }
+
+    [HttpPost("invitations/preview"), AllowAnonymous, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<InvitationPreview>> Preview(Guid monitorId, AcceptInvitationRequest request, CancellationToken ct)
+    {
+        var hash = Hash(request.Token);
+        var invite = await db.MonitorInvitations.SingleOrDefaultAsync(i => i.MonitorId == monitorId && i.TokenHash == hash, ct);
+        if (InvalidInvitation(invite) is { } error) return error;
+        if (User.Identity?.IsAuthenticated != true) return Unauthorized();
+        var monitor = await db.Monitors.SingleOrDefaultAsync(m => m.Id == monitorId, ct);
+        if (monitor == null) return NotFound();
+        var member = await db.RoleAsync(monitor, ActorId, ct) != null;
+        return new InvitationPreview(monitor.Name, invite!.Role, invite.ExpiresAt, member);
+    }
+
+    private ActionResult? InvalidInvitation(MonitorInvitation? invite)
+    {
+        if (invite == null) return NotFound();
+        if (invite.UsedAt == null && invite.ExpiresAt > time.GetUtcNow()) return null;
+        return Problem(statusCode: 404, title: "Приглашение недоступно.",
+            extensions: new Dictionary<string, object?> { ["code"] = invite.UsedAt != null ? "invitation_used" : "invitation_expired" });
     }
 
     [HttpDelete("invitations/{id:guid}")]
@@ -113,19 +137,16 @@ public sealed class MembersController(AppDbContext db, TimeProvider time) : Cont
         var hash = Hash(request.Token);
         var now = time.GetUtcNow();
         var invite = await db.MonitorInvitations.SingleOrDefaultAsync(i => i.MonitorId == monitorId
-            && i.TokenHash == hash && i.ExpiresAt > now, ct);
-        if (invite is null)
-        {
-            return NotFound();
-        }
+            && i.TokenHash == hash, ct);
+        if (InvalidInvitation(invite) is { } error) return error;
 
         if (await db.RoleAsync(monitor, ActorId, ct) is not null)
         {
             return Conflict();
         }
 
-        db.MonitorMembers.Add(new MonitorMember { MonitorId = monitorId, UserId = ActorId, Role = invite.Role });
-        db.MonitorInvitations.Remove(invite);
+        db.MonitorMembers.Add(new MonitorMember { MonitorId = monitorId, UserId = ActorId, Role = invite!.Role });
+        invite.UsedAt = now;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return NoContent();
@@ -181,6 +202,9 @@ public sealed class MembersController(AppDbContext db, TimeProvider time) : Cont
         }
 
         var count = await db.MonitorMembers.Where(m => m.MonitorId == monitorId && m.UserId == userId).ExecuteDeleteAsync(ct);
+        await db.NotificationPreferences.Where(p => p.MonitorId == monitorId && p.UserId == userId).ExecuteDeleteAsync(ct);
+        await db.IncidentNotifications.Where(n => n.MonitorId == monitorId && n.RecipientId == userId && n.SentAt == null)
+            .ExecuteDeleteAsync(ct);
         await tx.CommitAsync(ct);
         return count == 0 ? NotFound() : NoContent();
     }

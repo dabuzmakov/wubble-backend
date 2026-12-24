@@ -52,6 +52,7 @@ public sealed class MonitorMember
 
 public sealed class MonitorInvitation
 {
+    public DateTimeOffset? UsedAt { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid MonitorId
     {
@@ -198,6 +199,11 @@ public sealed class Incident
 // Событие сохраняется в той же транзакции, что и инцидент. Сбой SMTP не теряет событие.
 public sealed class IncidentNotification
 {
+    public Guid RecipientId { get; set; }
+    public Guid CheckId { get; set; }
+    public bool Telegram { get; set; }
+    public int EventCount { get; set; } = 1;
+    public DateTimeOffset LastEventAt { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid MonitorId
     {
