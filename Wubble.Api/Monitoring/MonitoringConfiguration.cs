@@ -42,7 +42,6 @@ internal sealed class CheckResultConfiguration : IEntityTypeConfiguration<CheckR
         b.Property(x => x.ErrorMessage).HasMaxLength(500);
         b.HasOne(x => x.Check).WithMany().HasForeignKey(x => x.CheckId).OnDelete(DeleteBehavior.Cascade);
         b.HasIndex(x => new { x.CheckId, x.StartedAt });
-        b.HasIndex(x => x.StartedAt);
     }
 }
 internal sealed class IncidentConfiguration : IEntityTypeConfiguration<Incident>
@@ -64,7 +63,7 @@ internal sealed class IncidentNotificationConfiguration : IEntityTypeConfigurati
         b.ToTable("IncidentNotifications");
         b.HasKey(x => x.Id);
         b.HasOne(x => x.Monitor).WithMany().HasForeignKey(x => x.MonitorId).OnDelete(DeleteBehavior.Cascade);
-        b.HasIndex(x => new { x.CheckId, x.RecipientId, x.Telegram }).HasFilter("\"SentAt\" IS NULL");
+        b.HasIndex(x => new { x.IncidentId, x.IsRecovery }).IsUnique();
         b.HasIndex(x => new { x.SentAt, x.NextAttemptAt });
     }
 }

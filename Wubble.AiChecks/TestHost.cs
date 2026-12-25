@@ -17,7 +17,6 @@ internal sealed class ApiFactory(string connection, bool live = false, int rateL
     : WebApplicationFactory<AiController>
 {
     public ScriptedHandler Handler { get; } = new();
-    public HashSet<string> LiveTools { get; } = [];
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -46,41 +45,15 @@ internal sealed class ApiFactory(string connection, bool live = false, int rateL
         builder.ConfigureServices(services =>
         {
             foreach (var descriptor in services.Where(s => s.ServiceType == typeof(IHostedService)
-                && (s.ImplementationType == typeof(MonitoringScheduler) || s.ImplementationType == typeof(IncidentNotificationWorker)
-                    || s.ImplementationType == typeof(ResultCleanupWorker))).ToArray())
+                && (s.ImplementationType == typeof(MonitoringScheduler) || s.ImplementationType == typeof(IncidentNotificationWorker))).ToArray())
                 services.Remove(descriptor);
-            if (live)
-            {
-                services.AddHttpClient<IChatClient, OpenAiCompatibleChatClient>()
-                    .AddHttpMessageHandler(() => new ToolObserver(LiveTools));
-            }
-            else
+            if (!live)
             {
                 services.RemoveAll<IChatClient>();
                 services.AddScoped<IChatClient>(sp => new OpenAiCompatibleChatClient(
                     new HttpClient(Handler, disposeHandler: false), sp.GetRequiredService<IOptions<AiOptions>>()));
             }
         });
-    }
-}
-
-// Record only successful tool round trips, without retaining credentials or conversation text.
-internal sealed class ToolObserver(HashSet<string> tools) : DelegatingHandler
-{
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-    {
-        var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
-        var calls = new Dictionary<string, string>();
-        foreach (var message in body["messages"]!.AsArray())
-        {
-            if (message?["tool_calls"] is JsonArray functions)
-                foreach (var call in functions)
-                    calls[call!["id"]!.GetValue<string>()] = call["function"]!["name"]!.GetValue<string>();
-            if (message?["tool_call_id"] is JsonNode id && calls.TryGetValue(id.GetValue<string>(), out var name)
-                && JsonNode.Parse(message["content"]!.GetValue<string>()) is JsonObject result && !result.ContainsKey("error"))
-                tools.Add(name);
-        }
-        return await base.SendAsync(request, ct);
     }
 }
 

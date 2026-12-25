@@ -14,18 +14,8 @@ public sealed class MonitorsController(AppDbContext db, TimeProvider time) : Con
     private IQueryable<Monitor> AccessibleMonitors => db.VisibleTo(ActorId).AsNoTracking()
         .Include(m => m.Members.Where(p => p.UserId == ActorId)).Include(m => m.Checks).AsSingleQuery();
 
-    private MonitorResponse Summary(Monitor monitor, IReadOnlySet<Guid> emailSubscriptions)
-    {
-        if (monitor.OwnerId == ActorId) return monitor.ToResponse();
-        return monitor.ToResponse(monitor.Members.Single().Role) with
-        {
-            EmailNotificationsEnabled = emailSubscriptions.Contains(monitor.Id)
-        };
-    }
-
-    private Task<HashSet<Guid>> Subscriptions(Guid[] ids, CancellationToken ct) =>
-        db.NotificationPreferences.Where(p => p.UserId == ActorId && p.EmailEnabled && ids.Contains(p.MonitorId))
-            .Select(p => p.MonitorId).ToHashSetAsync(ct);
+    private MonitorResponse Summary(Monitor monitor) =>
+        monitor.ToResponse(monitor.OwnerId == ActorId ? MonitorRoles.Owner : monitor.Members.Single().Role);
 
     [HttpGet]
     public async Task<ActionResult<Page<MonitorResponse>>> List(
@@ -34,15 +24,14 @@ public sealed class MonitorsController(AppDbContext db, TimeProvider time) : Con
         var total = await db.VisibleTo(ActorId).CountAsync(ct);
         var items = await AccessibleMonitors.OrderByDescending(m => m.CreatedAt).ThenBy(m => m.Id)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        var subscriptions = await Subscriptions(items.Select(m => m.Id).ToArray(), ct);
-        return new Page<MonitorResponse>(items.Select(m => Summary(m, subscriptions)).ToArray(), page, pageSize, total);
+        return new Page<MonitorResponse>(items.Select(Summary).ToArray(), page, pageSize, total);
     }
 
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<MonitorResponse>> Get(Guid id, CancellationToken ct)
     {
         var monitor = await AccessibleMonitors.SingleOrDefaultAsync(m => m.Id == id, ct);
-        return monitor is null ? NotFound() : Summary(monitor, await Subscriptions([id], ct));
+        return monitor is null ? NotFound() : Summary(monitor);
     }
 
     [HttpPost]
@@ -54,7 +43,7 @@ public sealed class MonitorsController(AppDbContext db, TimeProvider time) : Con
             OwnerId = ActorId,
             Name = request.Name.Trim(),
             Description = request.Description?.Trim(),
-            EmailNotificationsEnabled = request.EmailNotificationsEnabled ?? false,
+            EmailNotificationsEnabled = request.EmailNotificationsEnabled,
             CreatedAt = time.GetUtcNow()
         };
         db.Monitors.Add(monitor);
@@ -81,22 +70,14 @@ public sealed class MonitorsController(AppDbContext db, TimeProvider time) : Con
             return NotFound();
         }
 
-        if (role != MonitorRoles.Owner)
+        if (role == MonitorRoles.Viewer)
         {
             return Forbid();
         }
 
         monitor.Name = request.Name.Trim();
         monitor.Description = request.Description?.Trim();
-        if (request.EmailNotificationsEnabled is bool enabled && monitor.EmailNotificationsEnabled != enabled)
-        {
-            var preference = await db.NotificationPreferences.FindAsync([id, ActorId], ct);
-            if (preference != null) preference.EmailEnabled = enabled;
-            monitor.EmailNotificationsEnabled = enabled;
-            if (!enabled)
-                await db.IncidentNotifications.Where(n => n.MonitorId == id && n.RecipientId == ActorId
-                    && !n.Telegram && n.SentAt == null).ExecuteDeleteAsync(ct);
-        }
+        monitor.EmailNotificationsEnabled = request.EmailNotificationsEnabled;
         await db.SaveChangesAsync(ct);
         await db.Entry(monitor).Collection(m => m.Checks).LoadAsync(ct);
         await tx.CommitAsync(ct);

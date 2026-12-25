@@ -10,7 +10,7 @@ public sealed class MonitorRequest
     {
         get; init;
     }
-    public bool? EmailNotificationsEnabled
+    public bool EmailNotificationsEnabled
     {
         get; init;
     }

@@ -75,94 +75,59 @@ public sealed class IncidentNotificationWorker(IServiceScopeFactory scopes, Time
 
     public async Task SendPendingAsync(CancellationToken ct)
     {
+        // Один небольшой пакет за итерацию; SMTP имеет таймаут в SmtpMailSender.
         for (var index = 0; index < 10; index++)
         {
             using var scope = scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var now = time.GetUtcNow();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // SKIP LOCKED позволяет нескольким экземплярам выбирать разные события.
             var pending = await db.IncidentNotifications.FromSqlInterpolated($"""
                 SELECT n.* FROM "IncidentNotifications" n
                 WHERE n."SentAt" IS NULL AND n."Attempts" < 5 AND n."NextAttemptAt" <= {now}
-                AND NOT EXISTS (
+                AND (NOT n."IsRecovery" OR NOT EXISTS (
                     SELECT 1 FROM "IncidentNotifications" earlier
-                    WHERE earlier."CheckId" = n."CheckId" AND earlier."RecipientId" = n."RecipientId"
-                    AND earlier."Telegram" = n."Telegram" AND earlier."SentAt" IS NULL AND earlier."Attempts" < 5
-                    AND (earlier."CreatedAt", earlier."Id") < (n."CreatedAt", n."Id"))
-                ORDER BY n."NextAttemptAt", n."Id" LIMIT 1 FOR UPDATE SKIP LOCKED
+                    WHERE earlier."IncidentId" = n."IncidentId" AND NOT earlier."IsRecovery"
+                    AND earlier."SentAt" IS NULL AND earlier."Attempts" < 5))
+                ORDER BY "CreatedAt", "IsRecovery" LIMIT 1 FOR UPDATE SKIP LOCKED
                 """).ToListAsync(ct);
             var message = pending.SingleOrDefault();
-            if (message == null) return;
-            try
+            if (message is null)
             {
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                deadline.CancelAfter(TimeSpan.FromSeconds(15));
-                if (await DeliverAsync(scope.ServiceProvider, db, message, deadline.Token))
-                {
-                    message.Attempts++;
-                    message.SentAt = time.GetUtcNow();
-                }
-                else db.IncidentNotifications.Remove(message);
+                return;
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
+
+            var monitor = await db.Monitors.Include(m => m.Owner).SingleOrDefaultAsync(m => m.Id == message.MonitorId, ct);
+            var incident = await db.Incidents.Include(i => i.Check).SingleOrDefaultAsync(i => i.Id == message.IncidentId, ct);
+            if (monitor is null || incident is null || !monitor.EmailNotificationsEnabled || !monitor.Owner.EmailConfirmed)
+            {
+                db.IncidentNotifications.Remove(message);
+            }
+            else
             {
                 message.Attempts++;
-                // Provider exceptions may contain a bot token, email address or request body.
-                logger.LogWarning("Delivery {Id} via {Channel}, attempt {Attempt} failed ({Error})",
-                    message.Id, message.Telegram ? "Telegram" : "Email", message.Attempts, ex.GetType().Name);
-                message.NextAttemptAt = now.AddMinutes(Math.Pow(2, message.Attempts - 1));
+                try
+                {
+                    var eventName = message.IsRecovery ? "Восстановление" : "Сбой";
+                    var text = $"{eventName}: {monitor.Name} / {incident.Check.Name}\n" +
+                               $"Время события (UTC): {message.CreatedAt:O}\n" +
+                               (message.IsRecovery ? "Проверка снова проходит." : incident.Reason);
+                    var mail = new OutgoingEmail(monitor.Owner.Email!, $"Wubble: {eventName}",
+                        $"<pre>{WebUtility.HtmlEncode(text)}</pre>", text);
+                    using var deliveryDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    deliveryDeadline.CancelAfter(TimeSpan.FromSeconds(15));
+                    await scope.ServiceProvider.GetRequiredService<IMailSender>().SendAsync(mail, deliveryDeadline.Token);
+                    message.SentAt = time.GetUtcNow();
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    logger.LogWarning(ex, "Incident notification {Id} attempt {Attempt} failed", message.Id, message.Attempts);
+                    message.NextAttemptAt = now.AddMinutes(Math.Pow(2, message.Attempts - 1));
+                }
             }
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
         }
-    }
-
-    private static async Task<bool> DeliverAsync(IServiceProvider services, AppDbContext db, IncidentNotification message,
-        CancellationToken ct)
-    {
-        var monitor = await db.VisibleTo(message.RecipientId).SingleOrDefaultAsync(m => m.Id == message.MonitorId, ct);
-        if (monitor == null) return false;
-        var preference = await db.NotificationPreferences.FindAsync([monitor.Id, message.RecipientId], ct)
-            ?? new NotificationPreference { EmailEnabled = monitor.OwnerId == message.RecipientId && monitor.EmailNotificationsEnabled };
-        if (!(message.Telegram ? preference.TelegramEnabled : preference.EmailEnabled)
-            || !preference.Matches(message.CheckId, message.IsRecovery)) return false;
-        var incident = await db.Incidents.Include(i => i.Check).SingleOrDefaultAsync(i => i.Id == message.IncidentId
-            && i.CheckId == message.CheckId && i.Check.MonitorId == monitor.Id, ct);
-        if (incident == null) return false;
-
-        var title = message.IsRecovery ? "Восстановление" : "Сбой";
-        var detail = message.IsRecovery ? "Проверка снова проходит." : incident.Reason;
-        if (detail == "Check failed.") detail = "Проверка завершилась ошибкой.";
-        var summary = message.EventCount > 1
-            ? $"Событий за период с {message.CreatedAt:dd.MM HH:mm:ss} до {message.LastEventAt:dd.MM HH:mm:ss} UTC — {message.EventCount}. Последнее событие — {title.ToLowerInvariant()}."
-            : $"{title} {message.LastEventAt:dd.MM.yyyy HH:mm:ss} UTC";
-        var icon = message.IsRecovery ? "🟢" : "🔴";
-        var text = $"{icon} {monitor.Name} / {incident.Check.Name}\n{summary}\n{detail}";
-        var frontend = services.GetRequiredService<IOptions<Wubble.Api.Auth.AuthOptions>>().Value.FrontendBaseUrl;
-        if (Uri.TryCreate(frontend, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
-            text += $"\n\nОткрыть инцидент → {frontend.TrimEnd('/')}/monitors/{monitor.Id}/checks/{incident.CheckId}/incidents/{incident.Id}";
-        return await SendAsync(services, db, message.RecipientId, message.Telegram,
-            message.EventCount > 1 ? "Wubble: сводка событий" : $"Wubble: {title}", text, ct);
-    }
-
-    internal static async Task<bool> SendAsync(IServiceProvider services, AppDbContext db, Guid recipientId,
-        bool telegram, string subject, string text, CancellationToken ct)
-    {
-        if (telegram)
-        {
-            var account = await db.TelegramAccounts.FindAsync([recipientId], ct);
-            if (account?.ChatId is not long chat) return false;
-            await services.GetRequiredService<TelegramSender>().SendAsync(chat, text, ct);
-        }
-        else
-        {
-            var email = await db.Users.Where(u => u.Id == recipientId && u.EmailConfirmed).Select(u => u.Email)
-                .SingleOrDefaultAsync(ct);
-            if (email == null) return false;
-            var mail = new OutgoingEmail(email, subject,
-                $"<pre>{WebUtility.HtmlEncode(text)}</pre>", text);
-            await services.GetRequiredService<IMailSender>().SendAsync(mail, ct);
-        }
-        return true;
     }
 }

@@ -21,7 +21,7 @@ public sealed class AiController(AiChatService chat) : ControllerBase
     public async Task<ActionResult<AiChatResponse>> Chat(Guid monitorId, AiChatRequest request, CancellationToken ct)
     {
         var actorId = Guid.Parse(User.FindFirst(AuthClaims.UserId)!.Value);
-        try { return await chat.AskAsync(monitorId, actorId, request, ct); }
+        try { return await chat.AskAsync(monitorId, actorId, request.Message, ct); }
         catch (AiException ex)
         {
             return Problem(statusCode: ex.StatusCode, title: ex.Message,

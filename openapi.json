@@ -655,72 +655,6 @@
         ]
       }
     },
-    "/api/monitors/{monitorId}/checks/{id}/incidents/{incidentId}": {
-      "get": {
-        "tags": [
-          "Checks"
-        ],
-        "parameters": [
-          {
-            "name": "monitorId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "incidentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/IncidentDetailsResponse"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IncidentDetailsResponse"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IncidentDetailsResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "A valid access token is required."
-          }
-        },
-        "security": [
-          {
-            "Bearer": [ ]
-          }
-        ]
-      }
-    },
     "/api/monitors/{monitorId}/checks/{id}/run": {
       "post": {
         "tags": [
@@ -1114,75 +1048,6 @@
         ]
       }
     },
-    "/api/incidents": {
-      "get": {
-        "tags": [
-          "Incidents"
-        ],
-        "parameters": [
-          {
-            "name": "page",
-            "in": "query",
-            "schema": {
-              "maximum": 100000,
-              "minimum": 1,
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
-              "format": "int32",
-              "default": 1
-            }
-          },
-          {
-            "name": "pageSize",
-            "in": "query",
-            "schema": {
-              "maximum": 100,
-              "minimum": 1,
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
-              "format": "int32",
-              "default": 10
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/PageOfEventResponse"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PageOfEventResponse"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PageOfEventResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "A valid access token is required."
-          }
-        },
-        "security": [
-          {
-            "Bearer": [ ]
-          }
-        ]
-      }
-    },
     "/api/monitors/{monitorId}/members": {
       "get": {
         "tags": [
@@ -1306,66 +1171,6 @@
             "Bearer": [ ]
           }
         ]
-      }
-    },
-    "/api/monitors/{monitorId}/invitations/preview": {
-      "post": {
-        "tags": [
-          "Members"
-        ],
-        "parameters": [
-          {
-            "name": "monitorId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AcceptInvitationRequest"
-              }
-            },
-            "text/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AcceptInvitationRequest"
-              }
-            },
-            "application/*+json": {
-              "schema": {
-                "$ref": "#/components/schemas/AcceptInvitationRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvitationPreview"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvitationPreview"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvitationPreview"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/api/monitors/{monitorId}/invitations/{id}": {
@@ -1909,283 +1714,6 @@
         ]
       }
     },
-    "/api/monitors/{monitorId}/notifications/test": {
-      "post": {
-        "tags": [
-          "Notifications"
-        ],
-        "parameters": [
-          {
-            "name": "monitorId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "channel",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
-          },
-          "401": {
-            "description": "A valid access token is required."
-          }
-        },
-        "security": [
-          {
-            "Bearer": [ ]
-          }
-        ]
-      }
-    },
-    "/api/monitors/{monitorId}/notifications": {
-      "get": {
-        "tags": [
-          "Notifications"
-        ],
-        "parameters": [
-          {
-            "name": "monitorId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationSettings"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationSettings"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationSettings"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "A valid access token is required."
-          }
-        },
-        "security": [
-          {
-            "Bearer": [ ]
-          }
-        ]
-      },
-      "put": {
-        "tags": [
-          "Notifications"
-        ],
-        "parameters": [
-          {
-            "name": "monitorId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NotificationSettings"
-              }
-            },
-            "text/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NotificationSettings"
-              }
-            },
-            "application/*+json": {
-              "schema": {
-                "$ref": "#/components/schemas/NotificationSettings"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationSettings"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationSettings"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationSettings"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "A valid access token is required."
-          }
-        },
-        "security": [
-          {
-            "Bearer": [ ]
-          }
-        ]
-      }
-    },
-    "/api/telegram": {
-      "get": {
-        "tags": [
-          "Telegram"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TelegramStatus"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TelegramStatus"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TelegramStatus"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "A valid access token is required."
-          }
-        },
-        "security": [
-          {
-            "Bearer": [ ]
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "Telegram"
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
-          },
-          "401": {
-            "description": "A valid access token is required."
-          }
-        },
-        "security": [
-          {
-            "Bearer": [ ]
-          }
-        ]
-      }
-    },
-    "/api/telegram/link": {
-      "post": {
-        "tags": [
-          "Telegram"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TelegramLink"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TelegramLink"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TelegramLink"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "A valid access token is required."
-          }
-        },
-        "security": [
-          {
-            "Bearer": [ ]
-          }
-        ]
-      }
-    },
-    "/api/telegram/webhook": {
-      "post": {
-        "tags": [
-          "Telegram"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TelegramUpdate"
-              }
-            },
-            "text/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TelegramUpdate"
-              }
-            },
-            "application/*+json": {
-              "schema": {
-                "$ref": "#/components/schemas/TelegramUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
     "/api/health": {
       "get": {
         "tags": [
@@ -2543,231 +2071,6 @@
           }
         }
       }
-    },
-    "/api/monitors/{monitorId}/ai/chat": {
-      "post": {
-        "tags": [
-          "Ai"
-        ],
-        "parameters": [
-          {
-            "name": "monitorId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AiChatRequest"
-              }
-            },
-            "text/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AiChatRequest"
-              }
-            },
-            "application/*+json": {
-              "schema": {
-                "$ref": "#/components/schemas/AiChatRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/AiChatResponse"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AiChatResponse"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AiChatResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Unprocessable Entity",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too Many Requests",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Bad Gateway",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Service Unavailable",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "504": {
-            "description": "Gateway Timeout",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "Bearer": [ ]
-          }
-        ]
-      }
     }
   },
   "components": {
@@ -2781,44 +2084,6 @@
           "token": {
             "maxLength": 43,
             "minLength": 43,
-            "type": "string"
-          }
-        }
-      },
-      "AiChatRequest": {
-        "required": [
-          "message"
-        ],
-        "type": "object",
-        "properties": {
-          "timeZone": {
-            "maxLength": 128,
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "checkId": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "format": "uuid"
-          },
-          "message": {
-            "maxLength": 4000,
-            "minLength": 1,
-            "type": "string"
-          }
-        }
-      },
-      "AiChatResponse": {
-        "required": [
-          "answer"
-        ],
-        "type": "object",
-        "properties": {
-          "answer": {
             "type": "string"
           }
         }
@@ -3051,49 +2316,6 @@
           }
         }
       },
-      "EventResponse": {
-        "required": [
-          "incidentId",
-          "monitorId",
-          "monitorName",
-          "checkId",
-          "checkName",
-          "type",
-          "reason",
-          "occurredAt"
-        ],
-        "type": "object",
-        "properties": {
-          "incidentId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "monitorId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "monitorName": {
-            "type": "string"
-          },
-          "checkId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "checkName": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string"
-          },
-          "reason": {
-            "type": "string"
-          },
-          "occurredAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
       "HealthResponse": {
         "required": [
           "status"
@@ -3108,33 +2330,6 @@
       "IFormFile": {
         "type": "string",
         "format": "binary"
-      },
-      "IncidentDetailsResponse": {
-        "required": [
-          "incident",
-          "failureThreshold",
-          "results"
-        ],
-        "type": "object",
-        "properties": {
-          "incident": {
-            "$ref": "#/components/schemas/IncidentResponse"
-          },
-          "failureThreshold": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          },
-          "results": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ResultResponse"
-            }
-          }
-        }
       },
       "IncidentResponse": {
         "required": [
@@ -3192,38 +2387,13 @@
           }
         }
       },
-      "InvitationPreview": {
-        "required": [
-          "monitorName",
-          "role",
-          "expiresAt",
-          "alreadyMember"
-        ],
-        "type": "object",
-        "properties": {
-          "monitorName": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string"
-          },
-          "expiresAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "alreadyMember": {
-            "type": "boolean"
-          }
-        }
-      },
       "InvitationResponse": {
         "required": [
           "id",
           "monitorId",
           "role",
           "expiresAt",
-          "token",
-          "url"
+          "token"
         ],
         "type": "object",
         "properties": {
@@ -3244,17 +2414,13 @@
           },
           "token": {
             "type": "string"
-          },
-          "url": {
-            "type": "string"
           }
         }
       },
       "LoginRequest": {
         "required": [
           "email",
-          "password",
-          "recaptchaToken"
+          "password"
         ],
         "type": "object",
         "properties": {
@@ -3264,10 +2430,6 @@
           },
           "password": {
             "maxLength": 128,
-            "type": "string"
-          },
-          "recaptchaToken": {
-            "maxLength": 4096,
             "type": "string"
           }
         }
@@ -3322,10 +2484,7 @@
             ]
           },
           "emailNotificationsEnabled": {
-            "type": [
-              "null",
-              "boolean"
-            ]
+            "type": "boolean"
           }
         }
       },
@@ -3423,39 +2582,6 @@
           }
         }
       },
-      "NotificationSettings": {
-        "required": [
-          "emailEnabled",
-          "telegramEnabled"
-        ],
-        "type": "object",
-        "properties": {
-          "emailEnabled": {
-            "type": "boolean"
-          },
-          "telegramEnabled": {
-            "type": "boolean"
-          },
-          "onFailure": {
-            "type": "boolean",
-            "default": true
-          },
-          "onRecovery": {
-            "type": "boolean",
-            "default": true
-          },
-          "checkIds": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        }
-      },
       "PageOfCheckResponse": {
         "required": [
           "items",
@@ -3469,47 +2595,6 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CheckResponse"
-            }
-          },
-          "pageNumber": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          },
-          "pageSize": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          },
-          "totalCount": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          }
-        }
-      },
-      "PageOfEventResponse": {
-        "required": [
-          "items",
-          "pageNumber",
-          "pageSize",
-          "totalCount"
-        ],
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/EventResponse"
             }
           },
           "pageNumber": {
@@ -3727,8 +2812,7 @@
         "required": [
           "email",
           "username",
-          "password",
-          "recaptchaToken"
+          "password"
         ],
         "type": "object",
         "properties": {
@@ -3743,10 +2827,6 @@
           "password": {
             "maxLength": 128,
             "minLength": 8,
-            "type": "string"
-          },
-          "recaptchaToken": {
-            "maxLength": 4096,
             "type": "string"
           }
         }
@@ -3914,100 +2994,6 @@
           }
         }
       },
-      "TelegramChat": {
-        "required": [
-          "id",
-          "type"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int64"
-          },
-          "type": {
-            "type": "string"
-          }
-        }
-      },
-      "TelegramLink": {
-        "required": [
-          "url",
-          "expiresAt"
-        ],
-        "type": "object",
-        "properties": {
-          "url": {
-            "type": "string"
-          },
-          "expiresAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
-      "TelegramMessage": {
-        "required": [
-          "text",
-          "chat"
-        ],
-        "type": "object",
-        "properties": {
-          "text": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "chat": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/TelegramChat"
-              }
-            ]
-          }
-        }
-      },
-      "TelegramStatus": {
-        "required": [
-          "configured",
-          "connected"
-        ],
-        "type": "object",
-        "properties": {
-          "configured": {
-            "type": "boolean"
-          },
-          "connected": {
-            "type": "boolean"
-          }
-        }
-      },
-      "TelegramUpdate": {
-        "required": [
-          "message"
-        ],
-        "type": "object",
-        "properties": {
-          "message": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/TelegramMessage"
-              }
-            ]
-          }
-        }
-      },
       "UserResponse": {
         "required": [
           "id",
@@ -4120,25 +3106,13 @@
       "name": "Checks"
     },
     {
-      "name": "Incidents"
-    },
-    {
       "name": "Members"
     },
     {
       "name": "Monitors"
     },
     {
-      "name": "Notifications"
-    },
-    {
-      "name": "Telegram"
-    },
-    {
       "name": "Health"
-    },
-    {
-      "name": "Ai"
     }
   ]
 }

@@ -39,7 +39,6 @@ public static class MonitoringStorage
 
 public sealed class MonitoringOptions
 {
-    public int NotificationWindowMinutes { get; init; } = 15;
     public int MaxConcurrentRuns { get; init; } = 10;
     public int PollIntervalSeconds { get; init; } = 5;
     public bool SchedulerEnabled { get; init; } = true;

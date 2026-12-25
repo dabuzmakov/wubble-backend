@@ -13,11 +13,8 @@ public sealed class AiChatService(IChatClient client, MonitorAnalysisService ana
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    public async Task<AiChatResponse> AskAsync(Guid monitorId, Guid actorId, AiChatRequest request, CancellationToken ct)
+    public async Task<AiChatResponse> AskAsync(Guid monitorId, Guid actorId, string message, CancellationToken ct)
     {
-        var message = request.Message;
-        if (!TimeZoneInfo.TryFindSystemTimeZoneById(request.TimeZone ?? "UTC", out var zone))
-            throw new AiException(400, "invalid_time_zone", "Укажите часовой пояс, например Asia/Yekaterinburg.");
         if (string.IsNullOrWhiteSpace(message) || message.Length > limits.MaxMessageLength)
             throw new AiException(400, "validation_error", $"Сообщение должно содержать от 1 до {limits.MaxMessageLength} символов.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -26,8 +23,6 @@ public sealed class AiChatService(IChatClient client, MonitorAnalysisService ana
         {
             if (!await analysis.CanViewAsync(monitorId, actorId, deadline.Token))
                 throw new AiException(404, "not_found", "Монитор не найден.");
-            if (request.CheckId is Guid selected && !await analysis.HasCheckAsync(monitorId, selected, deadline.Token))
-                throw new AiException(404, "not_found", "Проверка не найдена в этом мониторе.");
 
             // Per-question closure: IDs, DbContext, counter and tools are never shared across requests.
             var calls = 0;
@@ -78,8 +73,7 @@ public sealed class AiChatService(IChatClient client, MonitorAnalysisService ana
                             throw new AnalysisInputException("The combined analysis window for one question exceeds the allowed period.");
                         earliest = nextEarliest;
                         latest = nextLatest;
-                        var raw = await context.Function.InvokeAsync(context.Arguments, token);
-                        var result = AiPrompts.Localize(raw, zone);
+                        var result = await context.Function.InvokeAsync(context.Arguments, token);
                         var json = JsonSerializer.SerializeToUtf8Bytes(result, Json);
                         if (json.Length > limits.MaxToolResultBytes)
                             return new { error = "result_too_large", message = "Narrow the period or select one check. No data returned." };
@@ -100,7 +94,7 @@ public sealed class AiChatService(IChatClient client, MonitorAnalysisService ana
             }).Build();
             // The DI container owns the base client. Do not dispose this per-request wrapper (it cascades).
             var response = await pipeline.GetResponseAsync(
-                [new(ChatRole.System, AiPrompts.System(time.GetUtcNow(), limits, zone, request.CheckId)), new(ChatRole.User, message)],
+                [new(ChatRole.System, AiPrompts.System(time.GetUtcNow(), limits)), new(ChatRole.User, message)],
                 new ChatOptions { Tools = CreateTools(monitorId, actorId), MaxOutputTokens = limits.MaxOutputTokens }, deadline.Token);
             if (toolFailure is not null) throw toolFailure;
             var last = response.Messages.LastOrDefault(m => m.Role == ChatRole.Assistant);
@@ -129,30 +123,6 @@ public sealed class AiChatService(IChatClient client, MonitorAnalysisService ana
             "Compare one check in [from,to) to the preceding equally long period. Both periods together must fit the analysis limit."),
         AIFunctionFactory.Create((Guid checkId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct) =>
             analysis.GetCheckResults(monitorId, actorId, checkId, from, to, ct), "GetCheckResults",
-            "Latest bounded sample of runs of one check in [from,to), with HTTP status, duration, error code/message. Reports truncation."),
-        AIFunctionFactory.Create((DateTimeOffset from, DateTimeOffset to, CancellationToken ct) =>
-            analysis.GetSchedule(monitorId, actorId, from, to, ct), "GetSchedule",
-            "Current names, IDs, schedule, pause, thresholds, HTTP method, timeouts and next run. Dates specify the question window."),
-        AIFunctionFactory.Create((Guid checkId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct) =>
-            analysis.GetCheckIncidents(monitorId, actorId, checkId, from, to, ct), "GetCheckIncidents",
-            "Incidents for one check, including full counts and clipped durations."),
-        AIFunctionFactory.Create((Guid checkId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct) =>
-            analysis.GetSlowestRuns(monitorId, actorId, checkId, from, to, ct), "GetSlowestRuns",
-            "Slowest measured attempts of one check ordered by response time, excluding internal errors."),
-        AIFunctionFactory.Create((Guid checkId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct) =>
-            analysis.GetFailures(monitorId, actorId, checkId, from, to, ct), "GetFailures",
-            "Latest unsuccessful runs and execution errors, including HTTP status and error codes."),
-        AIFunctionFactory.Create((Guid checkId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct) =>
-            analysis.GetHttpDistribution(monitorId, actorId, checkId, from, to, ct), "GetHttpDistribution",
-            "Count all responses grouped by HTTP status and outcome, including missing HTTP codes."),
-        AIFunctionFactory.Create((Guid checkId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct) =>
-            analysis.GetTriggerStatistics(monitorId, actorId, checkId, from, to, ct), "GetTriggerStatistics",
-            "Compare manual and scheduled runs, counts, failures and mean latency."),
-        AIFunctionFactory.Create((Guid checkId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct) =>
-            analysis.GetTimeline(monitorId, actorId, checkId, from, to, ct), "GetTimeline",
-            "Trend of runs, failures, latency and errors in hourly UTC buckets for up to 48 hours, otherwise daily UTC buckets."),
-        AIFunctionFactory.Create((Guid checkId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct) =>
-            analysis.GetIncidentTotals(monitorId, actorId, checkId, from, to, ct), "GetIncidentTotals",
-            "Total and longest observed downtime within window, incident count and recovery count for one check.")
+            "Latest bounded sample of runs of one check in [from,to), with HTTP status, duration, error code/message. Reports truncation.")
     ];
 }
