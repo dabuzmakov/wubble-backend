@@ -184,8 +184,16 @@ public sealed class ChecksController(AppDbContext db, CheckRunner runner, TimePr
             return ConflictRunning();
         }
 
-        await db.IncidentNotifications.Where(n => db.Incidents.Any(i => i.CheckId == id && i.Id == n.IncidentId)).ExecuteDeleteAsync(ct);
+        await db.IncidentNotifications.Where(n => n.CheckId == id).ExecuteDeleteAsync(ct);
         db.Checks.Remove(check);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "NotificationPreferences" SET "CheckIds" = array_remove("CheckIds", {id}),
+                "EmailEnabled" = "EmailEnabled" AND cardinality("CheckIds") > 1,
+                "TelegramEnabled" = "TelegramEnabled" AND cardinality("CheckIds") > 1
+            WHERE "MonitorId" = {monitorId} AND {id} = ANY("CheckIds")
+            """, ct);
+        if (monitor != null && await db.NotificationPreferences.AnyAsync(p => p.MonitorId == monitorId
+            && p.UserId == monitor.OwnerId && !p.EmailEnabled, ct)) monitor.EmailNotificationsEnabled = false;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return NoContent();
@@ -214,23 +222,20 @@ public sealed class ChecksController(AppDbContext db, CheckRunner runner, TimePr
         var results = db.CheckResults.AsNoTracking().Where(r => r.CheckId == id);
         var opening = await results.SingleOrDefaultAsync(r => r.Id == incident.OpenedByResultId, ct);
 
-        var related = new List<CheckResult>();
+        var after = results.Where(r => r.StartedAt >= incident.OpenedAt);
+        var before = new List<CheckResult>();
         if (opening is not null)
         {
             // Неудачи, которые открыли инцидент, включая открывающую.
-            var before = await results.Where(r => r.StartedAt <= opening.StartedAt)
+            before = await results.Where(r => r.StartedAt <= opening.StartedAt)
                 .OrderByDescending(r => r.StartedAt).Take(threshold).ToListAsync(ct);
 
             // Всё, что было дальше, до восстановления включительно.
-            var after = results.Where(r => r.StartedAt > opening.StartedAt);
-            if (incident.ClosedAt is { } closedAt)
-            {
-                after = after.Where(r => r.StartedAt <= closedAt);
-            }
-
-            related.AddRange(await after.OrderByDescending(r => r.StartedAt).Take(1000).ToListAsync(ct));
-            related.AddRange(before);
+            after = results.Where(r => r.StartedAt > opening.StartedAt);
         }
+        if (incident.ClosedAt is { } closedAt) after = after.Where(r => r.StartedAt <= closedAt);
+        var related = await after.OrderByDescending(r => r.StartedAt).Take(1000).ToListAsync(ct);
+        related.AddRange(before);
 
         return new IncidentDetailsResponse(incident.ToResponse(time.GetUtcNow()), threshold,
             related.Select(r => r.ToResponse()).ToArray());

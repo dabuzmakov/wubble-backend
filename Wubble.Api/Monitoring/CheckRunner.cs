@@ -5,7 +5,7 @@ namespace Wubble.Api.Monitoring;
 
 public sealed record RunResult(CheckResult? Result = null, string? Error = null);
 
-public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCapacity capacity,
+public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCapacity capacity, NotificationQueue queue,
     TimeProvider time, IHostApplicationLifetime lifetime, ILogger<CheckRunner> logger)
 {
     public async Task<RunResult> RunAsync(Guid monitorId, Guid checkId, Guid? actorId, RunTrigger trigger, CancellationToken ct)
@@ -154,7 +154,7 @@ public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCap
                 FailureThreshold = check.FailureThreshold
             };
             db.Incidents.Add(incident);
-            Enqueue(monitor, incident, result.CompletedAt, recovery: false);
+            await queue.EnqueueAsync(monitor, incident, result.CompletedAt, false, ct);
         }
         else
         {
@@ -167,23 +167,7 @@ public sealed class CheckRunner(AppDbContext db, ICheckExecutor executor, RunCap
 
             incident.ClosedAt = result.CompletedAt;
             incident.ClosedByResultId = result.Id;
-            Enqueue(monitor, incident, result.CompletedAt, recovery: true);
+            await queue.EnqueueAsync(monitor, incident, result.CompletedAt, true, ct);
         }
-    }
-    private void Enqueue(Monitor monitor, Incident incident, DateTimeOffset now, bool recovery)
-    {
-        if (!monitor.EmailNotificationsEnabled)
-        {
-            return;
-        }
-
-        db.IncidentNotifications.Add(new IncidentNotification
-        {
-            MonitorId = monitor.Id,
-            IncidentId = incident.Id,
-            IsRecovery = recovery,
-            CreatedAt = now,
-            NextAttemptAt = now
-        });
     }
 }

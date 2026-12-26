@@ -28,6 +28,8 @@ public sealed class AiOptions
 
 public sealed class AiChatRequest
 {
+    [MaxLength(128)] public string? TimeZone { get; init; }
+    public Guid? CheckId { get; init; }
     [Required, StringLength(4000, MinimumLength = 1)]
     public string Message { get; init; } = "";
 }

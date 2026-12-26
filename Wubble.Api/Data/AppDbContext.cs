@@ -27,10 +27,19 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<UserAvatar> UserAvatars => Set<UserAvatar>();
     public DbSet<MonitorMember> MonitorMembers => Set<MonitorMember>();
     public DbSet<MonitorInvitation> MonitorInvitations => Set<MonitorInvitation>();
+    public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
+    public DbSet<TelegramAccount> TelegramAccounts => Set<TelegramAccount>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<NotificationPreference>().HasKey(p => new { p.MonitorId, p.UserId });
+        builder.Entity<NotificationPreference>().HasOne<Wubble.Api.Monitoring.Monitor>().WithMany().HasForeignKey(p => p.MonitorId);
+        builder.Entity<NotificationPreference>().HasOne<User>().WithMany().HasForeignKey(p => p.UserId);
+        builder.Entity<TelegramAccount>().HasKey(t => t.UserId);
+        builder.Entity<TelegramAccount>().HasOne<User>().WithOne().HasForeignKey<TelegramAccount>(t => t.UserId);
+        builder.Entity<TelegramAccount>().HasIndex(t => t.LinkHash).IsUnique();
+        builder.Entity<TelegramAccount>().HasIndex(t => t.ChatId).IsUnique();
         builder.Entity<UserAvatar>().HasKey(a => a.UserId);
         builder.Entity<MonitorMember>().HasKey(m => new { m.MonitorId, m.UserId });
         builder.Entity<MonitorMember>().HasOne<Wubble.Api.Monitoring.Monitor>().WithMany(m => m.Members).HasForeignKey(m => m.MonitorId);

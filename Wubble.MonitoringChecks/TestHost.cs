@@ -15,6 +15,9 @@ internal sealed class ApiFactory(string connection) : WebApplicationFactory<Wubb
 {
     public FakeExecutor Executor { get; } = new();
     public FakeMailSender Mail { get; } = new();
+    public ConcurrentQueue<string> TelegramMessages { get; } = new();
+    public bool TelegramFails { get; set; }
+    public const string WebhookSecret = "wubble-telegram-tests-only-0123456789";
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -25,12 +28,16 @@ internal sealed class ApiFactory(string connection) : WebApplicationFactory<Wubb
             ["Jwt:SigningKey"] = "wubble-integration-tests-only-64-byte-key-01234567890123456789012345",
             ["Recaptcha:SecretKey"] = "wubble-integration-tests-only",
             ["Monitoring:SchedulerEnabled"] = "false",
+            ["Telegram:BotToken"] = "test-token",
+            ["Telegram:BotUsername"] = "wubble_test_bot",
+            ["Telegram:WebhookSecret"] = WebhookSecret,
             ["Logging:LogLevel:Default"] = "Warning",
         }));
         builder.ConfigureServices(services =>
         {
             foreach (var service in services.Where(s => s.ServiceType == typeof(IHostedService)
-                && (s.ImplementationType == typeof(MonitoringScheduler) || s.ImplementationType == typeof(IncidentNotificationWorker))).ToArray())
+                && (s.ImplementationType == typeof(MonitoringScheduler) || s.ImplementationType == typeof(IncidentNotificationWorker)
+                    || s.ImplementationType == typeof(ResultCleanupWorker))).ToArray())
             {
                 services.Remove(service);
             }
@@ -39,6 +46,14 @@ internal sealed class ApiFactory(string connection) : WebApplicationFactory<Wubb
             services.AddSingleton<ICheckExecutor>(Executor);
             services.RemoveAll<IMailSender>();
             services.AddSingleton<IMailSender>(Mail);
+            services.AddHttpClient<TelegramSender>().ConfigurePrimaryHttpMessageHandler(() => new StubHandler(async (request, ct) =>
+            {
+                if (request.RequestUri?.AbsolutePath != "/bottest-token/sendMessage" || request.Method != HttpMethod.Post)
+                    throw new InvalidOperationException("Unexpected Telegram request");
+                if (TelegramFails) return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("{\"ok\":false}") };
+                TelegramMessages.Enqueue(await request.Content!.ReadAsStringAsync(ct));
+                return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("{\"ok\":true}") };
+            }));
             services.RemoveAll<IRecaptchaVerifier>();
             services.AddSingleton<IRecaptchaVerifier, FakeRecaptchaVerifier>();
         });
@@ -79,15 +94,23 @@ internal sealed class FakeMailSender : IMailSender
     {
         get; set;
     }
-    public Task SendAsync(OutgoingEmail email, CancellationToken ct)
+    public async Task SendAsync(OutgoingEmail email, CancellationToken ct)
     {
         if (Fail)
         {
             throw new IOException("Simulated SMTP failure");
         }
 
+        if (int.TryParse(Environment.GetEnvironmentVariable("WUBBLE_MAILPIT_PORT"), out var port)
+            && email.Subject.StartsWith("Wubble:"))
+        {
+            var smtp = new SmtpMailSender(Microsoft.Extensions.Options.Options.Create(new EmailOptions
+            {
+                Host = "127.0.0.1", Port = port, Security = MailKit.Security.SecureSocketOptions.None
+            }));
+            await smtp.SendAsync(email, ct);
+        }
         Sent.Enqueue(email);
-        return Task.CompletedTask;
     }
 }
 internal sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
