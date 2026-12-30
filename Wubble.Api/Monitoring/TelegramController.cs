@@ -22,10 +22,26 @@ public sealed class TelegramOptions
 
 public sealed class TelegramAccount
 {
-    public Guid UserId { get; set; }
-    public long? ChatId { get; set; }
-    public string? LinkHash { get; set; }
-    public DateTimeOffset? ExpiresAt { get; set; }
+    public Guid UserId
+    {
+        get; set;
+    }
+    public long? ChatId
+    {
+        get; set;
+    }
+    public string? Username
+    {
+        get; set;
+    }
+    public string? LinkHash
+    {
+        get; set;
+    }
+    public DateTimeOffset? ExpiresAt
+    {
+        get; set;
+    }
 }
 
 public sealed class TelegramSender(HttpClient http, IOptions<TelegramOptions> options)
@@ -33,19 +49,42 @@ public sealed class TelegramSender(HttpClient http, IOptions<TelegramOptions> op
     private sealed record TelegramResult(bool Ok);
     public async Task SendAsync(long chatId, string text, CancellationToken ct)
     {
-        if (!options.Value.Configured) throw new InvalidOperationException("Telegram is not configured.");
+        if (!options.Value.Configured)
+        {
+            throw new InvalidOperationException("Telegram is not configured.");
+        }
+
         using var response = await http.PostAsJsonAsync(
             $"https://api.telegram.org/bot{options.Value.BotToken}/sendMessage",
-            new { chat_id = chatId, text, link_preview_options = new { is_disabled = true } }, ct);
-        if (!response.IsSuccessStatusCode || (await response.Content.ReadFromJsonAsync<TelegramResult>(ct))?.Ok != true)
+            new
+            {
+                chat_id = chatId,
+                text,
+                link_preview_options = new
+                {
+                    is_disabled = true
+                }
+            }, ct);
+        if (!response.IsSuccessStatusCode || (await response.Content.ReadFromJsonAsync<TelegramResult>(ct))?.Ok is not true)
+        {
             throw new HttpRequestException("Telegram rejected the message.", null, response.StatusCode);
+        }
     }
 }
 
 public sealed record TelegramUpdate(TelegramMessage? Message);
 public sealed record TelegramMessage(string? Text, TelegramChat? Chat);
-public sealed record TelegramChat(long Id, string Type);
-public sealed record TelegramStatus(bool Configured, bool Connected);
+public sealed record TelegramChat(
+    long Id,
+    string Type,
+    string? Username
+);
+
+public sealed record TelegramStatus(
+    bool Configured,
+    bool Connected,
+    string? Username
+);
 public sealed record TelegramLink(string Url, DateTimeOffset ExpiresAt);
 
 [ApiController, Authorize, Route("api/telegram")]
@@ -55,13 +94,28 @@ public sealed class TelegramController(AppDbContext db, IOptions<TelegramOptions
     private static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
     [HttpGet]
-    public async Task<TelegramStatus> Status(CancellationToken ct) =>
-        new(options.Value.Configured, await db.TelegramAccounts.AnyAsync(a => a.UserId == ActorId && a.ChatId != null, ct));
+    public async Task<TelegramStatus> Status(CancellationToken ct)
+    {
+        var account = await db.TelegramAccounts
+            .Where(a => a.UserId == ActorId && a.ChatId != null)
+            .Select(a => new { a.Username })
+            .SingleOrDefaultAsync(ct);
+
+        return new TelegramStatus(
+            options.Value.Configured,
+            account is not null,
+            account?.Username
+        );
+    }
 
     [HttpPost("link"), ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<ActionResult<TelegramLink>> Link(CancellationToken ct)
     {
-        if (!options.Value.Configured) return Problem(statusCode: 503, title: "Telegram пока не настроен.");
+        if (!options.Value.Configured)
+        {
+            return Problem(statusCode: 503, title: "Telegram пока не настроен.");
+        }
+
         var token = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var expires = time.GetUtcNow().AddMinutes(10);
         var changed = await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -69,7 +123,11 @@ public sealed class TelegramController(AppDbContext db, IOptions<TelegramOptions
             ON CONFLICT ("UserId") DO UPDATE SET "LinkHash" = EXCLUDED."LinkHash", "ExpiresAt" = EXCLUDED."ExpiresAt"
             WHERE "TelegramAccounts"."ChatId" IS NULL
             """, ct);
-        if (changed == 0) return Conflict();
+        if (changed == 0)
+        {
+            return Conflict();
+        }
+
         return new TelegramLink($"https://t.me/{options.Value.BotUsername.TrimStart('@')}?start={token}", expires);
     }
 
@@ -78,22 +136,48 @@ public sealed class TelegramController(AppDbContext db, IOptions<TelegramOptions
     {
         var secret = Request.Headers["X-Telegram-Bot-Api-Secret-Token"].ToString();
         if (!options.Value.Configured || !CryptographicOperations.FixedTimeEquals(
-            Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(options.Value.WebhookSecret))) return Unauthorized();
+            Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(options.Value.WebhookSecret)))
+        {
+            return Unauthorized();
+        }
+
         if (update.Message is not { Chat: { Type: "private", Id: > 0 } chat, Text: { } text }
-            || !text.StartsWith("/start ", StringComparison.Ordinal) || text.Length != 50) return Ok();
+            || !text.StartsWith("/start ", StringComparison.Ordinal) || text.Length != 50)
+        {
+            return Ok();
+        }
+
         var hash = Hash(text[7..]);
         var now = time.GetUtcNow();
         try
         {
-            var changed = await db.TelegramAccounts.Where(a => a.LinkHash == hash && a.ExpiresAt > now && a.ChatId == null)
-                .ExecuteUpdateAsync(set => set.SetProperty(a => a.ChatId, chat.Id)
-                    .SetProperty(a => a.LinkHash, (string?)null).SetProperty(a => a.ExpiresAt, (DateTimeOffset?)null), ct);
-            if (changed == 0) return Ok();
-            return Ok(new { method = "sendMessage", chat_id = chat.Id, text = "Telegram подключён. Выберите уведомления в Wubble." });
+            var changed = await db.TelegramAccounts
+            .Where(a => a.LinkHash == hash && a.ExpiresAt > now && a.ChatId == null)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(a => a.ChatId, chat.Id)
+                .SetProperty(a => a.Username, chat.Username)
+                .SetProperty(a => a.LinkHash, (string?)null)
+                .SetProperty(a => a.ExpiresAt, (DateTimeOffset?)null), ct);
+            if (changed == 0)
+            {
+                return Ok();
+            }
+
+            return Ok(new
+            {
+                method = "sendMessage",
+                chat_id = chat.Id,
+                text = "Telegram подключён. Выберите уведомления в Wubble."
+            });
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
         {
-            return Ok(new { method = "sendMessage", chat_id = chat.Id, text = "Этот чат уже подключён к Wubble." });
+            return Ok(new
+            {
+                method = "sendMessage",
+                chat_id = chat.Id,
+                text = "Этот чат уже подключён к Wubble."
+            });
         }
     }
 

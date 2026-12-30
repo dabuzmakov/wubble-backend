@@ -37,6 +37,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         builder.Entity<NotificationPreference>().HasOne<Wubble.Api.Monitoring.Monitor>().WithMany().HasForeignKey(p => p.MonitorId);
         builder.Entity<NotificationPreference>().HasOne<User>().WithMany().HasForeignKey(p => p.UserId);
         builder.Entity<TelegramAccount>().HasKey(t => t.UserId);
+        builder.Entity<TelegramAccount>().Property(t => t.Username).HasMaxLength(32);
         builder.Entity<TelegramAccount>().HasOne<User>().WithOne().HasForeignKey<TelegramAccount>(t => t.UserId);
         builder.Entity<TelegramAccount>().HasIndex(t => t.LinkHash).IsUnique();
         builder.Entity<TelegramAccount>().HasIndex(t => t.ChatId).IsUnique();

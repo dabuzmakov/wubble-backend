@@ -493,6 +493,10 @@ namespace Wubble.Api.Migrations
                     b.Property<string>("LinkHash")
                         .HasColumnType("text");
 
+                    b.Property<string>("Username")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.HasKey("UserId");
 
                     b.HasIndex("ChatId")
