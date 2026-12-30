@@ -217,4 +217,29 @@ public sealed class TelegramController(AppDbContext db, IOptions<TelegramOptions
             });
         }
     }
+
+    [HttpDelete, ProducesResponseType(204)]
+    public async Task<IActionResult> Disconnect(CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        await db.TelegramAccounts
+            .Where(a => a.UserId == ActorId)
+            .ExecuteDeleteAsync(ct);
+
+        await db.NotificationPreferences
+            .Where(p => p.UserId == ActorId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(p => p.TelegramEnabled, false), ct);
+
+        await db.IncidentNotifications
+            .Where(n => n.RecipientId == ActorId
+                && n.Telegram
+                && n.SentAt == null)
+            .ExecuteDeleteAsync(ct);
+
+        await tx.CommitAsync(ct);
+
+        return NoContent();
+    }
 }
