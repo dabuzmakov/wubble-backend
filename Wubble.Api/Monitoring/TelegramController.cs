@@ -184,7 +184,7 @@ public sealed class TelegramController(AppDbContext db, IOptions<TelegramOptions
 
         Перейдите в Wubble, откройте настройки нужного монитора и включите Telegram-уведомления.
 
-        🌐 https://wubble.alisaboules.ru
+        🌐 https://wubble-frontend-35kd.onrender.com
         """,
                 link_preview_options = new
                 {
