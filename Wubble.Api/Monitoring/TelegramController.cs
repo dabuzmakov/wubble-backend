@@ -176,7 +176,34 @@ public sealed class TelegramController(AppDbContext db, IOptions<TelegramOptions
             {
                 method = "sendMessage",
                 chat_id = chat.Id,
-                text = "Этот чат уже подключён к Wubble."
+                parse_mode = "HTML",
+                text = """
+        ✅ <b>Telegram успешно подключён!</b>
+
+        Теперь вы можете получать уведомления о состоянии ваших сайтов прямо в этом чате.
+
+        Перейдите в Wubble, откройте настройки нужного монитора и включите Telegram-уведомления.
+
+        🌐 https://wubble.alisaboules.ru
+        """,
+                link_preview_options = new
+                {
+                    is_disabled = true
+                },
+                reply_markup = new
+                {
+                    inline_keyboard = new[]
+        {
+            new[]
+            {
+                new
+                {
+                    text = "Открыть Wubble",
+                    url = "https://wubble.alisaboules.ru"
+                }
+            }
+        }
+                }
             });
         }
     }
