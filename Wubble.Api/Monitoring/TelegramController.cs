@@ -132,32 +132,41 @@ public sealed class TelegramController(AppDbContext db, IOptions<TelegramOptions
     }
 
     [AllowAnonymous, HttpPost("webhook"), RequestSizeLimit(65536)]
-    public async Task<IActionResult> Webhook(TelegramUpdate update, CancellationToken ct)
+    public async Task<IActionResult> Webhook(
+    TelegramUpdate update,
+    CancellationToken ct)
     {
         var secret = Request.Headers["X-Telegram-Bot-Api-Secret-Token"].ToString();
+
         if (!options.Value.Configured || !CryptographicOperations.FixedTimeEquals(
-            Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(options.Value.WebhookSecret)))
+            Encoding.UTF8.GetBytes(secret),
+            Encoding.UTF8.GetBytes(options.Value.WebhookSecret)))
         {
             return Unauthorized();
         }
 
         if (update.Message is not { Chat: { Type: "private", Id: > 0 } chat, Text: { } text }
-            || !text.StartsWith("/start ", StringComparison.Ordinal) || text.Length != 50)
+            || !text.StartsWith("/start ", StringComparison.Ordinal)
+            || text.Length != 50)
         {
             return Ok();
         }
 
         var hash = Hash(text[7..]);
         var now = time.GetUtcNow();
+
         try
         {
             var changed = await db.TelegramAccounts
-            .Where(a => a.LinkHash == hash && a.ExpiresAt > now && a.ChatId == null)
-            .ExecuteUpdateAsync(set => set
-                .SetProperty(a => a.ChatId, chat.Id)
-                .SetProperty(a => a.Username, chat.Username)
-                .SetProperty(a => a.LinkHash, (string?)null)
-                .SetProperty(a => a.ExpiresAt, (DateTimeOffset?)null), ct);
+                .Where(a => a.LinkHash == hash
+                    && a.ExpiresAt > now
+                    && a.ChatId == null)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(a => a.ChatId, chat.Id)
+                    .SetProperty(a => a.Username, chat.Username)
+                    .SetProperty(a => a.LinkHash, (string?)null)
+                    .SetProperty(a => a.ExpiresAt, (DateTimeOffset?)null), ct);
+
             if (changed == 0)
             {
                 return Ok();
@@ -167,25 +176,16 @@ public sealed class TelegramController(AppDbContext db, IOptions<TelegramOptions
             {
                 method = "sendMessage",
                 chat_id = chat.Id,
-                text = "Telegram подключён. Выберите уведомления в Wubble."
-            });
-        }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
-        {
-            return Ok(new
-            {
-                method = "sendMessage",
-                chat_id = chat.Id,
                 parse_mode = "HTML",
                 text = """
-        ✅ <b>Telegram успешно подключён!</b>
+                ✅ <b>Telegram успешно подключён!</b>
 
-        Теперь вы можете получать уведомления о состоянии ваших сайтов прямо в этом чате.
+                Теперь вы можете получать уведомления о состоянии ваших сайтов прямо в этом чате.
 
-        Перейдите в Wubble, откройте настройки нужного монитора и включите Telegram-уведомления.
+                Перейдите в Wubble, откройте настройки нужного монитора и включите Telegram-уведомления.
 
-        🌐 https://wubble-frontend-35kd.onrender.com
-        """,
+                🌐 https://wubble-frontend-35kd.onrender.com
+                """,
                 link_preview_options = new
                 {
                     is_disabled = true
@@ -193,30 +193,28 @@ public sealed class TelegramController(AppDbContext db, IOptions<TelegramOptions
                 reply_markup = new
                 {
                     inline_keyboard = new[]
-        {
-            new[]
-            {
-                new
-                {
-                    text = "Открыть Wubble",
-                    url = "https://wubble.alisaboules.ru"
+                    {
+                    new[]
+                    {
+                        new
+                        {
+                            text = "Открыть Wubble",
+                            url = "https://wubble-frontend-35kd.onrender.com"
+                        }
+                    }
                 }
-            }
-        }
                 }
             });
         }
-    }
-
-    [HttpDelete, ProducesResponseType(204)]
-    public async Task<IActionResult> Disconnect(CancellationToken ct)
-    {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await db.TelegramAccounts.Where(a => a.UserId == ActorId).ExecuteDeleteAsync(ct);
-        await db.NotificationPreferences.Where(p => p.UserId == ActorId)
-            .ExecuteUpdateAsync(set => set.SetProperty(p => p.TelegramEnabled, false), ct);
-        await db.IncidentNotifications.Where(n => n.RecipientId == ActorId && n.Telegram && n.SentAt == null).ExecuteDeleteAsync(ct);
-        await tx.CommitAsync(ct);
-        return NoContent();
+        catch (PostgresException ex)
+            when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            return Ok(new
+            {
+                method = "sendMessage",
+                chat_id = chat.Id,
+                text = "⚠️ Этот чат уже подключён к другому аккаунту Wubble."
+            });
+        }
     }
 }
